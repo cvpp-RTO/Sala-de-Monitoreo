@@ -1,4 +1,4 @@
-/* Sala / OPS v6.1, base operativa v5.1. HTML/CSS/JS nativo, sin frameworks ni dependencias CDN.
+/* Sala / OPS v6.2, base operativa v6.1. HTML/CSS/JS nativo, sin frameworks ni dependencias CDN.
  * En web, lee cada 30 segundos data-la-calera.json y data-bajo-del-choique.json.
  * Contrato: cada archivo tiene {id, lastUpdate, items:[...]}.
  * Cada items[] contiene formato compatible con la salida original del Excel:
@@ -60,28 +60,28 @@ function argentinaWall(date=new Date()){
   const parts=new Intl.DateTimeFormat('en-CA',{timeZone:AR_ZONE,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(date);
   const d=Object.fromEntries(parts.map(x=>[x.type,x.value]));return new Date(Date.UTC(+d.year,+d.month-1,+d.day,+d.hour,+d.minute,+d.second));
 }
+function strictWall(y,mo,d,h=0,min=0,sec=0,ms=0){
+  if(y<2000||y>2100||mo<1||mo>12||d<1||d>31||h<0||h>23||min<0||min>59||sec<0||sec>59)return null;
+  const dt=new Date(Date.UTC(y,mo-1,d,h,min,sec,ms));
+  return dt.getUTCFullYear()===y&&dt.getUTCMonth()===mo-1&&dt.getUTCDate()===d?dt:null;
+}
 function dayFromExcel(value){
   if(value===null||value===undefined||value==='')return null;
   if(typeof value==='number'||/^\d{5}(?:[.,]\d+)?$/.test(String(value).trim())){
     const n=Number(String(value).replace(',','.'));
-    if(n<25000||n>80000)return null;
-    return new Date(Date.UTC(1899,11,30)+Math.round(n*86400000));
+    if(!Number.isFinite(n)||n<36526||n>=73416)return null;
+    const d=new Date(Date.UTC(1899,11,30)+Math.round(n*DAY_MS));return Number.isFinite(d.getTime())?d:null;
   }
   if(typeof value!=='string')return null;
   const s=value.trim();
-  const m=s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2}))?/);
-  if(m){
-    const y=+m[3],mo=+m[2],d=+m[1],h=+(m[4]||0),min=+(m[5]||0);
-    if(y<2000||y>2100||mo<1||mo>12||d<1||d>31||h>23||min>59)return null;
-    const date=new Date(Date.UTC(y,mo-1,d,h,min));
-    return date.getUTCFullYear()===y&&date.getUTCMonth()===mo-1&&date.getUTCDate()===d?date:null;
-  }
-  if(/^\d{4}-\d{2}-\d{2}/.test(s)){
-    const d=new Date(s.slice(0,10)+'T'+(s.match(/T(\d{2}:\d{2})/)?.[1]||'00:00')+':00Z');
-    return Number.isFinite(d.getTime())?d:null;
-  }
+  let m=s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/);
+  if(m)return strictWall(+m[3],+m[2],+m[1],+(m[4]||0),+(m[5]||0),+(m[6]||0));
+  // Excel Online serializes local wall dates as ISO; Z is a transport suffix, not a timezone conversion.
+  m=s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?Z?)?$/);
+  if(m)return strictWall(+m[1],+m[2],+m[3],+(m[4]||0),+(m[5]||0),+(m[6]||0),+((m[7]||'').padEnd(3,'0').slice(0,3)||0));
   return null;
 }
+function looksLikeDate(v){return typeof v==='number'||/^\d{1,2}\/\d{1,2}\/|^\d{4}-\d{2}-|^\d{5}(?:[.,]\d+)?$/.test(String(v??'').trim());}
 const dayKey = d => d?`${d.getUTCFullYear()}-${String(d.getUTCMonth()+1).padStart(2,'0')}-${String(d.getUTCDate()).padStart(2,'0')}`:'';
 const dateLabel = (d,withTime=false) => d ? new Intl.DateTimeFormat('es-AR',{timeZone:'UTC',day:'2-digit',month:'2-digit',year:'2-digit',...(withTime?{hour:'2-digit',minute:'2-digit',hour12:false}:{})}).format(d) : '—';
 const addDays=(date,n)=>new Date(date.getTime()+n*86400000);
@@ -95,17 +95,19 @@ function parseYard(y){
   if(items.length<1)return {...y,wells:[],events:[],hasData:false};
   const info=items[0]||{};
   const indexes=Object.keys(info).flatMap(k=>{const m=k.match(/^SecuenciaPozo(\d+)$/);return m?[+m[1]]:[]}).sort((a,b)=>a-b);
-  const wells=[];
+  const wells=[], issues=[]; const now=argentinaWall(); const seenWells=new Set();
   for(const i of indexes){
     const rawName=String(info[`FechaFracPozo${i}`]||'').trim();
     const plan=Number(info[`SecuenciaPozo${i}`])||0;
     // Don't show empty well slots in the second yard template.
     if(plan<=0 || !rawName)continue;
     const full=rawName;
+    
     const nameMatch=full.match(/\b([A-Za-z]{2,5}-?\d{2,6})(?:\(h\))?/i);
     const name=nameMatch?nameMatch[1]:full;
     const desc=nameMatch?full.replace(nameMatch[0],'').trim():'';
-    const stages=[];
+    const identity=wellKey(name);if(seenWells.has(identity)){issues.push({kind:'conflict',text:'Pozo duplicado: '+full});continue;}seenWells.add(identity);
+    const stages=[]; const byStage=new Map();
     for(const row of items.slice(2)){
       const id=String(row.Fila??'').match(/^#(\d+)$/);
       if(!id)continue;
@@ -113,9 +115,18 @@ function parseYard(y){
       const sequence=row[`SecuenciaPozo${i}`];
       const tpn=row[`TPNPozo${i}`];
       const frac=row[`FechaFracPozo${i}`];
-      const completed=Boolean(dayFromExcel(frac));
+      if(number<1||number>plan)continue;
+      const parsed=dayFromExcel(frac), future=parsed&&parsed>now;
+      const completed=Boolean(parsed&&!future);
       const annotation=!completed&&String(frac??'').trim()?String(frac).trim():'';
-      if(number<=plan){stages.push({number,sequence,tpn,fractured:frac,completed,annotation,fracDate:completed?dayFromExcel(frac):null})}
+      if(future||(looksLikeDate(frac)&&!parsed))issues.push({kind:'date',text:`${full} E${number}: ${future?'fecha futura':'fecha inválida'}`});
+      const candidate={number,sequence,tpn,fractured:frac,completed,annotation,fracDate:completed?parsed:null};
+      const prior=byStage.get(number);
+      if(prior){
+        const equal=String(prior.fractured??'').trim()===String(frac??'').trim()||(prior.completed&&completed&&+prior.fracDate===+parsed);
+        issues.push({kind:equal?'duplicate':'conflict',text:`${full} E${number}: ${equal?'fila duplicada (contada una sola vez)':'fechas/estados contradictorios; etapa excluida'}`});
+        if(!equal){prior.completed=false;prior.fracDate=null;prior.fractured='REVISAR DUPLICADO';prior.annotation='REVISAR DUPLICADO';}
+      }else{byStage.set(number,candidate);stages.push(candidate);}
     }
     const done=stages.filter(s=>s.completed).length;
     wells.push({id:`w${i}`,name,full,desc,plan,stages,done,pending:Math.max(0,plan-done),progress:plan?done/plan:0,
@@ -123,7 +134,7 @@ function parseYard(y){
   }
   const events=wells.flatMap(w=>w.stages.filter(s=>s.completed).map(s=>({date:s.fracDate,well:w.name,stage:s.number})));
   const ref=dayFromExcel(y.fechaReferencia)||events.map(x=>x.date).sort((a,b)=>b-a)[0]||null;
-  return {...y,wells,events,reference:ref,hasData:wells.length>0};
+  return {...y,wells,events,issues,reference:ref,hasData:wells.length>0};
 }
 function validYards(){return state.model.filter(x=>x.hasData)}
 function selectedYards(){return state.yard==='todos'?state.model:state.model.filter(y=>y.id===state.yard)}
@@ -154,7 +165,7 @@ function kpiStats(yards, now=argentinaWall()){
   const dates=Array.from({length:7},(_,i)=>addDays(today,i-7));
   const coverage=active.map(y=>{
     const first=y.events.map(e=>e.date).sort((a,b)=>a-b)[0];
-    const t=Date.parse(y.lastUpdate||''); const published=Number.isFinite(t)?argentinaWall(new Date(t)):null;
+    const t=Date.parse(y.lastUpdate||''); const published=Number.isFinite(t)&&t<=Date.now()+120000?argentinaWall(new Date(t)):null;
     const last=y.events.map(e=>e.date).sort((a,b)=>b-a)[0];
     return {first:first?dayKey(first):null,through:published?dayKey(published):last?dayKey(last):null,published,perDay:computeStats([y]).perDay};
   });
@@ -165,19 +176,20 @@ function kpiStats(yards, now=argentinaWall()){
     return s.perDay[key]||0;
   }
   const weekly=dates.map(d=>({date:d,count:count(d,true)}));
-  const rate=weekly.every(d=>d.count!==null)?weekly.reduce((a,x)=>a+x.count,0)/7:null;
-  let days=s.planned&&s.pending===0?0:rate>0?s.pending/rate:null;
+  const invalid=active.some(y=>(y.issues||[]).some(i=>i.kind!=='duplicate'));
+  const rate=!invalid&&weekly.every(d=>d.count!==null)?weekly.reduce((a,x)=>a+x.count,0)/7:null;
+  let days=invalid?null:s.planned&&s.pending===0?0:rate>0?s.pending/rate:null;
   // Dos frentes pueden trabajar en paralelo: el último en terminar define el plazo conjunto.
   if(active.length>1){const individual=active.map(y=>kpiStats([y],now).days);days=individual.every(n=>n!==null)?Math.max(...individual):null;}
   const forecast=days===0?s.lastFrac:days!==null?addDays(now,days):null;
   return {...s,now,weekly,velocity7:rate,today:count(today,false),yesterday:weekly[6].count,days,forecast,
-    active,partial:active.length<yards.length};
+    active,invalid,partial:active.length<yards.length};
 }
 function validTarget(value){return typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value+'T00:00:00Z'))&&dayKey(new Date(value+'T00:00:00Z'))===value}
 function getTarget(y){const t=state.targets[y.id];return validTarget(t)?t:'';}
 function scenario(s,target){
   const available=validTarget(target)?(new Date(target+'T00:00:00Z').getTime()+DAY_MS-s.now.getTime())/DAY_MS:null;
-  return {available,required:s.planned&&available>0?s.pending/available:null};
+  return {available,required:!s.invalid&&s.planned&&available>0?s.pending/available:null};
 }
 const fmt2=n=>Number.isFinite(n)?new Intl.NumberFormat('es-AR',{minimumFractionDigits:2,maximumFractionDigits:2}).format(n):'—';
 function metricValue(id,s){
@@ -202,7 +214,7 @@ function metricCard(item, stats){
     <div class="metric-top"><span>${esc(item.label)}</span><span class="metric-glyph">${item.glyph}</span></div>
     <div class="metric-value${['forecast','required'].includes(item.id)?' date':''}">${esc(value)}</div>
     ${item.id==='progress'?`<div class="progress-track"><span style="width:${Math.min(100,stats.progress*100).toFixed(1)}%"></span></div>`:''}
-    <div class="metric-foot${item.id==='done'?' emph':''}">${esc(item.unit)}</div></article>`;
+    <div class="metric-foot${item.id==='done'?' emph':''}">${esc(item.unit)}</div>${item.id==='velocity7'?'<button type="button" class="inline-link" data-audit-velocity>Ver cálculo</button>':''}</article>`;
 }
 function renderMetricGrid(stats,ids=currentMetrics()){
   const valid=ids.map(id=>KPI_CATALOG.find(k=>k.id===id)).filter(Boolean);
@@ -258,7 +270,7 @@ function renderGeneral(){
 function columnCell(value,kind){
   if(kind==='fractured'){
     const d=dayFromExcel(value);
-    if(d)return `<td class="done" title="Fractura registrada el ${esc(dateLabel(d))}"><span class="done-symbol">✓</span> ${esc(dateLabel(d))}</td>`;
+    if(d&&d<=argentinaWall())return `<td class="done" title="Fractura registrada el ${esc(dateLabel(d))}"><span class="done-symbol">✓</span> ${esc(dateLabel(d))}</td>`;
     if(value===null||value===undefined||String(value).trim()==='')return '<td class="pending">—</td>';
     return `<td class="flag" title="Estado informado, no contabilizado como etapa realizada">${esc(value)}</td>`;
   }
@@ -281,19 +293,19 @@ function stageTable(y){
   if(!wells.length)wells=[y.wells[0]];
   const max=Math.max(1,...wells.map(w=>w.plan));
   const dataMax=Math.max(0,...wells.flatMap(w=>w.stages.filter(s=>s.sequence!==''&&s.sequence!==null&&s.sequence!==undefined).map(s=>s.number)));
-  const dateHeader=`<tr><th class="stage-n" rowspan="2">ETAPA</th>${wells.map(w=>`<th colspan="3" class="well-head" style="box-shadow:inset 0 3px 0 ${safeColor(y.color)}">${esc(w.name)}<span class="well-sub">${esc(w.desc||'')} · ${w.plan} etapas</span></th>`).join('')}</tr>`;
-  const subHeader=`<tr>${wells.map(()=>' <th>FECHA / HORA</th><th>TPN (m)</th><th>FRACTURADO</th>').join('')}</tr>`;
+  const dateHeader=`<tr><th class="stage-n" rowspan="2">ETAPA</th>${wells.map(w=>`<th colspan="3" class="well-head" style="${wellStyle(w)}" data-well-head>${esc(w.name)}<span class="well-sub">${esc(w.desc||'')} · ${w.plan} etapas</span></th>`).join('')}</tr>`;
+  const subHeader=`<tr>${wells.map(w=>`<th data-well-sub style="${wellStyle(w)}">FECHA / HORA</th><th data-well-sub style="${wellStyle(w)}">TPN (m)</th><th data-well-sub style="${wellStyle(w)}">FRACTURADO</th>`).join('')}</tr>`;
   const rows=[];
   for(let num=1;num<=max;num++){
-    const cells=wells.map(w=>{
-      if(num>w.plan)return '<td class="empty-cell">—</td><td class="empty-cell">—</td><td class="empty-cell">—</td>';
+    const cells=wells.map(w=>{const tint=html=>html.replaceAll('<td','<td data-well-cell style="'+wellStyle(w)+'"');
+      if(num>w.plan)return tint('<td class="empty-cell">—</td><td class="empty-cell">—</td><td class="empty-cell">—</td>');
       const s=w.stages.find(st=>st.number===num);
-      if(!s)return '<td class="empty-cell">—</td><td class="empty-cell">—</td><td class="pending">Pendiente</td>';
-      return columnCell(s.sequence,'date')+columnCell(s.tpn,'tpn')+columnCell(s.fractured,'fractured');
+      if(!s)return tint('<td class="empty-cell">—</td><td class="empty-cell">—</td><td class="pending">Pendiente</td>');
+      return tint(columnCell(s.sequence,'date')+columnCell(s.tpn,'tpn')+columnCell(s.fractured,'fractured'));
     }).join('');
     rows.push(`<tr class="${num===dataMax?'last-filled':''}"><td class="stage-n">#${String(num).padStart(2,'0')}</td>${cells}</tr>`);
   }
-  return `<div class="table-shell"><div class="table-bar"><div><h3>${esc(y.nombre)} · Secuencia de etapas</h3><div class="table-meta">${wells.length} pozos visibles · ${fmtN(max)} etapas de rango</div></div><button class="btn" data-action="config">Configurar pozos</button></div><div class="table-scroll" data-table="${esc(y.id)}"><table class="stage-table fit-stage-table" style="--visible-wells:${wells.length}; --detail-cols:${wells.length*3};"><thead>${dateHeader}${subHeader}</thead><tbody>${rows.join('')}</tbody></table></div></div>
+  return `<div class="table-shell"><div class="table-bar"><div><h3>${esc(y.nombre)} · Secuencia de etapas</h3><div class="table-meta">${wells.length} pozos visibles · ${fmtN(max)} etapas de rango</div></div><div class="well-toolbar"><label class="responsive-toggle"><input type="checkbox" data-seq-toggle="${esc(y.id)}" ${seqState.show[y.id]?'checked':''}> Mostrar secuencia</label><button class="btn" data-action="config">Configurar pozos</button></div></div><div class="table-scroll" data-table="${esc(y.id)}"><table class="stage-table fit-stage-table" style="--visible-wells:${wells.length}; --detail-cols:${wells.length*3};"><thead>${dateHeader}${subHeader}</thead><tbody>${rows.join('')}</tbody></table></div></div>
   <div class="legend-row"><span><i class="legend-dot" style="background:var(--success)"></i> Realizada: fecha de fractura válida</span><span><i class="legend-dot" style="background:var(--warn)"></i> Estado especial informado</span><span>TPN en metros, según Excel</span></div>`;
 }
 function renderPozos(){
@@ -306,6 +318,7 @@ function renderPozos(){
     if(y.advertencias&&y.advertencias.length&&y.hasData){
       html+=alertBanner(`<strong>Revisión del Excel:</strong> ${y.advertencias.length} pozo(s) declaran más etapas que las filas disponibles. El tablero muestra las etapas faltantes como pendientes, sin inventar fechas.`);
     }
+    html+=sequenceContainer(y);
     html+='</section>';
   }
   return html;
@@ -333,6 +346,10 @@ function renderKpi(){
   if(!stats.planned)html+=alertBanner('Sin pozos configurados para esta selección. No se muestran ceros ficticios.','info');
   else if(stats.partial)html+=alertBanner('La selección incluye un yacimiento sin datos. Los resultados corresponden solo a los yacimientos con registros.','info');
   if(stats.planned&&stats.velocity7===null)html+=alertBanner('No se puede confirmar la cobertura de los siete días completos. Las proyecciones de ritmo quedan sin valor.','info');
+  const warnings=selected.flatMap(y=>(y.issues||[]).map(i=>y.nombre+': '+i.text));
+  if(warnings.length)html+=alertBanner('<strong>Control de calidad de datos:</strong> '+esc(warnings.slice(0,5).join(' · '))+(warnings.length>5?' · '+(warnings.length-5)+' más; ver cálculo.':'')+'. '+(stats.invalid?'Los conteos son provisionales; velocidad y proyecciones bloqueadas hasta corregir las inconsistencias.':'Duplicados idénticos descontados.'));
+  const stale=selected.filter(y=>y.hasData&&(!Number.isFinite(Date.parse(y.lastUpdate||''))||Date.now()-Date.parse(y.lastUpdate)>6*3600000));
+  if(stale.length||state.lastError)html+=alertBanner('Datos posiblemente desactualizados: '+esc(stale.map(y=>y.nombre).join(', ')||state.lastError)+'. Umbral orientativo: 6 h desde la publicación; verificar con Sala.');
   html+=renderMetricGrid(stats);
   const ordered=components.slice();
   // Si el KPI requerido es visible, el selector de fecha sigue disponible aunque se oculte su panel.
@@ -491,7 +508,7 @@ function receiveData(data, mode){
   if(signature!==state.lastSignature){
     state.raw=data;state.model=data.yacimientos.map(parseYard);state.lastSignature=signature;
     render();
-  }else {updateStatus();refreshKpiClock();}
+  }else {state.model=data.yacimientos.map(parseYard);updateStatus();refreshKpiClock();}
 }
 function refreshKpiClock(){if(state.raw&&state.view!=='pozos'&&!document.activeElement?.matches('input[type="date"]')&&!document.getElementById('settingsDialog').open){document.getElementById('mainContent').innerHTML=renderKpi();}}
 async function importLocalJson(file){
@@ -503,6 +520,8 @@ async function importLocalJson(file){
   }catch(err){showToast('Error al leer JSON: '+(err.message||err));}
 }
 async function fetchData(manual=false){
+  if(seqState.reading)return;
+  seqState.reading=true;
   const refresh=document.getElementById('refreshBtn');refresh.disabled=true;
   try{
     // Abrir index.html local mantiene la demostración existente sin Python.
@@ -558,7 +577,7 @@ async function fetchData(manual=false){
     updateStatus();
     if(!state.raw)render();
     if(manual)showToast('No fue posible leer los datos: '+state.lastError);
-  }finally{refresh.disabled=false}
+  }finally{refresh.disabled=false;seqState.reading=false;if(location.protocol!=='file:')void refreshSequences();}
 }
 
 function init(){
@@ -579,8 +598,12 @@ function init(){
   document.getElementById('savePrefs').addEventListener('click',saveSettings);
   document.getElementById('settingsDialog').addEventListener('click',e=>{const btn=e.target.closest('[data-move-kpi]');if(btn)moveMetric(btn);});
   function storeTarget(id,value){if(validTarget(value))state.targets[id]=value;else delete state.targets[id];storage.set('sala_targets_v61',state.targets);render();}
-  document.addEventListener('change',e=>{const input=e.target.closest('[data-target-input]');if(input)storeTarget(input.dataset.targetInput,input.value);});
+  document.addEventListener('change',e=>{const input=e.target.closest('[data-target-input]');if(input)storeTarget(input.dataset.targetInput,input.value);const toggle=e.target.closest('[data-seq-toggle]');if(toggle){seqState.show[toggle.dataset.seqToggle]=toggle.checked;storage.set('sala_seq_show_v62',seqState.show);updateSequencePanels();}});
+  document.addEventListener('input',e=>{if(e.target.matches('[data-seq-range]')){const id=e.target.dataset.yardId;seqState.manualRange[id]=true;seqState.ranges[id]??={};seqState.ranges[id][e.target.dataset.seqRange]=e.target.value;updatePrintButton(id);}});
   document.addEventListener('click',event=>{
+    const next=event.target.closest('[data-seq-next]');if(next){delete seqState.manualRange[next.dataset.seqNext];updateSequencePanels();return;}
+    const print=event.target.closest('[data-seq-print]');if(print){void printSequence(print.dataset.seqPrint);return;}
+    if(event.target.closest('[data-audit-velocity]')){openVelocityAudit();return;}
     const target=event.target.closest('[data-target-yard],[data-target-clear]');
     if(target){if(target.dataset.targetClear){storeTarget(target.dataset.targetClear,'');return;}
       const id=target.dataset.targetYard, old=state.targets[id];let date=target.dataset.targetDate;
@@ -612,3 +635,89 @@ function init(){
   if(location.protocol!=='file:')setInterval(()=>fetchData(),state.refreshSeconds*1000);else setInterval(refreshKpiClock,state.refreshSeconds*1000);
 }
 document.addEventListener('DOMContentLoaded',init);
+
+// v6.2 — color fijo por posición y módulo de secuencia independiente.
+const WELL_COLORS=['#ffff00','#92d050','#396593','#ff0000','#ffffff','#bfbfbf'];
+const WELL_TINTS=['#fffbd2','#eef8df','#e5eef8','#ffe8e8','#fafafa','#eeeeee'];
+function wellKey(v){return String(v??'').trim().replace(/\(h\)/ig,'').replace(/\s+/g,'').toLowerCase();}
+function wellStyle(w){const i=Math.max(0,Math.min(5,Number(String(w.id).slice(1))-1||0));return `--well-color:${WELL_COLORS[i]};--well-tint:${WELL_TINTS[i]};--well-ink:${[2,3].includes(i)?'#ffffff':'#15334b'}`;}
+const seqState={show:storage.get('sala_seq_show_v62',{})||{},ranges:{},manualRange:{},data:{},reading:false,seqReading:false,printing:false};
+const SEQ_IDS=['la-calera','bajo-del-choique'];
+const seqFile=id=>`secuencia-${id}.json`;
+function integerStage(v){if(v===null||v===undefined||String(v).trim()==='')return null;const m=String(v).trim().match(/^E?([1-9]\d*)$/i);return m?Number(m[1]):NaN;}
+function normalizeSequence(obj,id){
+  if(!obj||obj.id!==id||!obj.control||!Array.isArray(obj.items))throw Error('Estructura de secuencia no válida');
+  const c=obj.control, status=String(c.Estado||'').trim().toUpperCase();
+  if(!['VIGENTE','EN REVISIÓN','DESACTUALIZADA'].includes(status))throw Error('Estado no reconocido');
+  const names=Array.from({length:6},(_,i)=>String(c[`Pozo${i+1}`]??'').trim());
+  const rows=[]; const seen=new Set(),stages=new Set();
+  for(const item of obj.items){
+    if(!Array.isArray(item)||item.length!==9)throw Error('Fila sin las nueve columnas OSIRIS');
+    const sec=Number(item[0]);if(!Number.isInteger(sec)||sec<1||seen.has(sec))throw Error('Secuencia duplicada o inválida');seen.add(sec);
+    const values=item.slice(1,7).map(integerStage);if(values.some(Number.isNaN)||values.filter(x=>x!==null).length<1||values.filter(x=>x!==null).length>2)throw Error('Etapas inválidas: Sec '+sec);
+    values.forEach((v,i)=>{if(v===null)return;if(!names[i])throw Error('Falta nombre de pozo');const k=wellKey(names[i])+':'+v;if(stages.has(k))throw Error('Etapa repetida en la secuencia');stages.add(k);});
+    rows.push({sec,values,activity:String(item[7]??''),condition:String(item[8]??'')});
+  }
+  if(rows.some((r,i)=>i>0&&r.sec!==rows[i-1].sec+1)||rows.length&&rows[0].sec!==1)throw Error('La secuencia completa debe iniciar en 1 y ser correlativa');
+  const named=names.filter(Boolean).map(wellKey);if(new Set(named).size!==named.length)throw Error('Nombres de pozos repetidos');
+  const published=Date.parse(obj.lastUpdate||'');if(!Number.isFinite(published)||published>Date.now()+120000)throw Error('Fecha de publicación inválida');
+  return {raw:obj,c,status,names,rows,published,signature:JSON.stringify({control:c,items:obj.items})};
+}
+async function readSequence(id){
+  const res=await fetch(`./${seqFile(id)}?ts=${Date.now()}`,{cache:'no-store',signal:AbortSignal.timeout(12000)});if(!res.ok)throw Error('HTTP '+res.status);
+  const obj=normalizeSequence(await res.json(),id);return {...obj,readAt:Date.now(),error:null};
+}
+function seqEligibility(y,entry,now=argentinaWall()){
+  if(!entry)return {ok:false,reason:'Sin secuencia publicada',label:'SIN DATOS'};
+  if(entry.error||Date.now()-entry.readAt>75000)return {ok:false,reason:'No se pudo confirmar la lectura de la secuencia',label:'SIN CONFIRMACIÓN'};
+  if(state.dataMode!=='web'||state.lastError||!state.lastRead||Date.now()-state.lastRead.getTime()>75000)return {ok:false,reason:'Estado de pozos sin conexión o con error de lectura',label:'SIN CONFIRMACIÓN'};
+  if(entry.status!=='VIGENTE')return {ok:false,reason:'Aguardar nueva publicación de Ingeniería',label:entry.status};
+  const c=entry.c, valid=dayFromExcel(c.ValidadoEn), expiry=dayFromExcel(c.ValidoHasta);
+  if(!valid||!expiry||valid>now||expiry<=now||expiry<=valid||!String(c.PAD||'').trim()||!String(c.Revision||'').trim()||!String(c.ValidadoPor||'').trim())return {ok:false,reason:'Validación incompleta, futura o vencida',label:'DESACTUALIZADA'};
+  if(!y?.hasData||!entry.rows.length)return {ok:false,reason:'Sin pozos o filas de secuencia',label:'SIN DATOS'};
+  // El tablero original no tiene un campo PAD separado: coincidencia exacta del conjunto de pozos.
+  const byName=new Map(y.wells.map(w=>[wellKey(w.name),w]));
+  const keys=entry.names.filter(Boolean).map(wellKey);
+  if(keys.length!==byName.size||keys.some(k=>!byName.has(k)))return {ok:false,reason:'Los pozos de la secuencia no coinciden con el PAD visualizado',label:'PAD NO COINCIDENTE'};
+  for(const r of entry.rows)for(let i=0;i<6;i++)if(r.values[i]!==null&&r.values[i]>(byName.get(wellKey(entry.names[i]))?.plan||0))return {ok:false,reason:'Etapa fuera del programa de pozos: Sec '+r.sec,label:'REVISAR SECUENCIA'};
+  return {ok:true,reason:'Validada por Ingeniería',label:'VIGENTE'};
+}
+function sequenceContainer(y){return `<div class="sequence-container" data-seq-panel="${esc(y.id)}" ${seqState.show[y.id]?'':'hidden'}>${seqState.show[y.id]?sequencePanel(y):''}</div>`;}
+function sequenceRows(y,entry,rows,printing=false){
+  const map=new Map(y.wells.map(w=>[wellKey(w.name),w]));
+  const isDone=(r,i)=>r.values[i]!==null&&map.get(wellKey(entry.names[i]))?.stages.find(s=>s.number===r.values[i])?.completed;
+  const slots=entry.names.map((n,i)=>({n,i,w:map.get(wellKey(n))})).filter(x=>x.n);
+  return `<table class="seq-grid"><thead><tr><th>Sec</th>${slots.map(({n,i,w})=>`<th style="${wellStyle(w||{id:'w'+(i+1)})}">${esc(n)}<small>FRAC</small></th>`).join('')}<th>Actividad</th></tr></thead><tbody>${rows.map(r=>{const vals=r.values.filter(v=>v!==null),done=vals.length&&r.values.every((v,i)=>v===null||isDone(r,i));return `<tr class="${done?'seq-done':''}"><td>${r.sec}</td>${slots.map(({i})=>`<td>${r.values[i]===null?'':esc(r.values[i])}${!printing&&isDone(r,i)?' <span class="seq-check" title="Realizada según Excel">✓</span>':''}</td>`).join('')}<td>${esc(r.activity)}</td></tr>`;}).join('')}</tbody></table>`;
+}
+function defaultRange(y,entry){const map=new Map(y.wells.map(w=>[wellKey(w.name),w]));const next=entry.rows.find(r=>r.values.some((v,i)=>v!==null&&!map.get(wellKey(entry.names[i]))?.stages.find(s=>s.number===v)?.completed));const start=next?.sec??entry.rows[0]?.sec??1;return {from:String(start),to:String(Math.min(start+9,entry.rows.at(-1)?.sec??start))};}
+function rangeRows(id,entry){const r=seqState.ranges[id]||{},from=Number(r.from),to=Number(r.to);if(!Number.isInteger(from)||!Number.isInteger(to)||from<1||to<from||!entry?.rows?.length||to>entry.rows.at(-1).sec)return null;const rows=entry.rows.filter(x=>x.sec>=from&&x.sec<=to);return rows.length===to-from+1?rows:null;}
+function sequencePanel(y){
+  const entry=seqState.data[y.id], e=seqEligibility(y,entry), c=entry?.c||{};
+  if(entry?.rows?.length&&!seqState.manualRange[y.id])seqState.ranges[y.id]=defaultRange(y,entry);
+  const r=seqState.ranges[y.id]||{from:'',to:''}, range=rangeRows(y.id,entry);
+  return `<article class="panel seq-panel"><div class="section-head"><div><h3>Secuencia PAD ${esc(c.PAD||'')}</h3><p class="muted small">${esc(c.Revision?'Rev. '+c.Revision+' · ':'')}${esc(c.ValidadoPor||'')} · Validada: ${esc(dateLabel(dayFromExcel(c.ValidadoEn),true))} · Válida hasta: ${esc(dateLabel(dayFromExcel(c.ValidoHasta),true))}</p><p class="muted small">Última publicación: ${entry?.published?esc(dateLabel(argentinaWall(new Date(entry.published)),true)):'—'}${c.Comentario?' · '+esc(c.Comentario):''}</p></div><span class="seq-status ${e.ok?'seq-ok':'seq-blocked'}">${esc(e.label)}</span></div>${e.ok?'':alertBanner('<strong>No utilizar como referencia operativa.</strong> '+esc(e.reason))}${entry?.rows?.length?`<div class="seq-range"><label>Desde Sec. <input type="number" min="1" max="${entry.rows.at(-1).sec}" data-seq-range="from" data-yard-id="${esc(y.id)}" value="${esc(r.from)}"></label><label>Hasta Sec. <input type="number" min="1" max="${entry.rows.at(-1).sec}" data-seq-range="to" data-yard-id="${esc(y.id)}" value="${esc(r.to)}"></label><button type="button" class="btn subtle" data-seq-next="${esc(y.id)}">Ir a próxima</button><button type="button" class="btn primary" data-seq-print="${esc(y.id)}" ${e.ok&&range?'':'disabled'}>Imprimir rango</button><span class="muted small" data-seq-range-label="${esc(y.id)}">${range?range.length+' filas':'Rango no válido'}</span></div><div class="seq-preview ${e.ok?'':'seq-invalid'}" data-seq-preview="${esc(y.id)}">${range?sequenceRows(y,entry,range):'<p class="muted small">Elegí un rango válido.</p>'}${e.ok?'':'<div class="seq-watermark">NO VIGENTE</div>'}</div>`:'<p class="muted small">No hay secuencia disponible. Ingeniería debe publicarla desde Teams.</p>'}</article>`;
+}
+function updatePrintButton(id){const y=state.model.find(x=>x.id===id),entry=seqState.data[id],rows=rangeRows(id,entry),e=seqEligibility(y,entry);const btn=document.querySelector(`[data-seq-print="${id}"]`);if(btn)btn.disabled=!e.ok||!rows||seqState.printing;const label=document.querySelector(`[data-seq-range-label="${id}"]`);if(label)label.textContent=rows?rows.length+' filas':'Rango no válido';const preview=document.querySelector(`[data-seq-preview="${id}"]`);if(preview)preview.innerHTML=(rows?sequenceRows(y,entry,rows):'<p class="muted small">Elegí un rango válido.</p>')+(e.ok?'':'<div class="seq-watermark">NO VIGENTE</div>');}
+function updateSequencePanels(){if(state.view!=='pozos')return;for(const node of document.querySelectorAll('[data-seq-panel]')){const id=node.dataset.seqPanel,y=state.model.find(x=>x.id===id);if(!y)continue;node.hidden=!seqState.show[id];if(!node.hidden)node.innerHTML=sequencePanel(y);}}
+async function refreshSequences(){if(seqState.seqReading||seqState.printing)return;seqState.seqReading=true;try{await Promise.all(SEQ_IDS.map(async id=>{try{const n=await readSequence(id),old=seqState.data[id];if(old?.c?.PAD!==n.c.PAD||old?.c?.Revision!==n.c.Revision){delete seqState.manualRange[id];delete seqState.ranges[id];}seqState.data[id]=n;}catch(err){seqState.data[id]={...seqState.data[id],error:String(err.message||err)};}}));updateSequencePanels();}finally{seqState.seqReading=false;}}
+async function printSequence(id){
+  if(seqState.printing||seqState.seqReading){showToast('Consultando secuencia. Intentá de nuevo.');return;}
+  const y=state.model.find(x=>x.id===id), old=seqState.data[id];if(!seqEligibility(y,old).ok||!rangeRows(id,old)){showToast('Impresión no autorizada: revisá vigencia y rango.');return;}
+  seqState.printing=true;updatePrintButton(id);
+  try{
+    const current=await readSequence(id);seqState.data[id]=current;
+    if(current.signature!==old.signature)throw Error('La secuencia cambió. Revisá la nueva revisión antes de imprimir.');
+    const eligibility=seqEligibility(y,current),rows=rangeRows(id,current);if(!eligibility.ok||!rows)throw Error(eligibility.reason||'Rango inválido');
+    const c=current.c, area=document.createElement('section');area.id='seq-print-area';area.innerHTML=`<h1>Secuencia de fractura · ${esc(y.nombre)} · PAD ${esc(c.PAD)}</h1><p>Rev. ${esc(c.Revision)} | Vigente al imprimir | Validado: ${esc(dateLabel(dayFromExcel(c.ValidadoEn),true))} | Válida hasta: ${esc(dateLabel(dayFromExcel(c.ValidoHasta),true))} | ${esc(c.ValidadoPor)}</p><p>Impresión: ${esc(dateLabel(argentinaWall(),true))} · Sec ${rows[0].sec} a ${rows.at(-1).sec}. Verificar vigencia en SALA / OPS antes de utilizar.</p>${sequenceRows(y,current,rows,true)}`;
+    document.getElementById('seq-print-area')?.remove();document.body.append(area);document.body.classList.add('seq-printing');
+    try{window.print();}finally{document.body.classList.remove('seq-printing');area.remove();}
+  }catch(err){if(!seqState.data[id]?.readAt||seqState.data[id]===old)seqState.data[id]={...old,error:String(err.message||err)};showToast('Impresión bloqueada: '+err.message);}finally{seqState.printing=false;updateSequencePanels();}
+}
+function openVelocityAudit(){
+  const yards=selectedYards(), stats=kpiStats(yards);document.getElementById('velocityAudit')?.remove();const dlg=document.createElement('dialog');dlg.id='velocityAudit';dlg.className='settings-dialog';
+  const events=stats.events;
+  const rows=stats.weekly.map(d=>{const ev=events.filter(e=>dayKey(e.date)===dayKey(d.date));return `<tr><td>${esc(dateLabel(d.date))}</td><td>${d.count===null?'Sin datos':d.count}</td><td>${esc(ev.map(e=>e.well+' E'+e.stage).join(', ')||'—')}</td></tr>`;}).join('');
+  const issues=yards.flatMap(y=>(y.issues||[]).map(i=>y.nombre+': '+i.text));
+  dlg.innerHTML=`<div class="dialog-head"><div><p class="eyebrow">TRAZABILIDAD DE KPI</p><h2>Velocidad últimos 7 días</h2></div><button class="icon-button" type="button" aria-label="Cerrar">×</button></div><div class="dialog-body"><p>Ventana: ${esc(dateLabel(stats.weekly[0].date))} a ${esc(dateLabel(stats.weekly[6].date))} · hora argentina · hoy excluido.</p><p><strong>Total: ${stats.weekly.every(d=>d.count!==null)?stats.weekly.reduce((a,d)=>a+d.count,0):'No confirmado'} etapas · divisor: 7 · resultado: ${fmtDec(stats.velocity7)} e/d</strong></p><table class="audit-table"><thead><tr><th>Día</th><th>Etapas</th><th>Detalle pozo / etapa</th></tr></thead><tbody>${rows}</tbody></table><p class="muted small">La publicación del JSON no certifica el cierre diario; cotejar con registros oficiales. Los días sin datos confirmados no se tratan como cero. Fechas inválidas/futuras y duplicados contradictorios bloquean la velocidad. Duplicados idénticos se cuentan una sola vez.</p>${issues.length?'<h3>Observaciones</h3>'+issues.map(x=>'<p class="small">'+esc(x)+'</p>').join(''):''}</div>`;
+  dlg.querySelector('button').onclick=()=>dlg.close();dlg.addEventListener('close',()=>dlg.remove(),{once:true});document.body.append(dlg);dlg.showModal();
+}
