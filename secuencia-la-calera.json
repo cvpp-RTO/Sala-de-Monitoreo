@@ -1,8 +1,1 @@
-{
-  "id": "la-calera",
-  "lastUpdate": "2026-01-01T00:00:00Z",
-  "control": {
-    "Estado": "DESACTUALIZADA"
-  },
-  "items": []
-}
+{"id":"la-calera","lastUpdate":"2026-11-28T21:12:19.8719150Z","control":{"PAD":"","Revision":"","Estado":"EN REVISIÓN","ValidadoEn":"","ValidoHasta":"","ValidadoPor":"","Comentario":"Prueba de funcionamiento V3","Pozo1":"","Pozo2":"","Pozo3":"","Pozo4":"","Pozo5":"","Pozo6":""},"items":[]}
