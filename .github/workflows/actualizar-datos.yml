@@ -1,0 +1,71 @@
+name: Actualizar JSON por yacimiento
+
+on:
+  repository_dispatch:
+    types: [update-status]
+
+permissions:
+  contents: write
+
+# Solo una escritura a la vez sobre el mismo archivo, sin cancelar actualizaciones.
+concurrency:
+  group: sala-status-${{ github.event.client_payload.id }}
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validar y guardar datos de un yacimiento
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const p = context.payload.client_payload;
+            const configs = {
+              'la-calera': {
+                archivo: 'data-la-calera.json', nombre: 'La Calera',
+                hoja: 'LA_CALERA', color: '#5d94ff'
+              },
+              'bajo-del-choique': {
+                archivo: 'data-bajo-del-choique.json', nombre: 'Bajo del Choique',
+                hoja: 'BAJO_DEL_CHOIQUE', color: '#42b6ad'
+              }
+            };
+            if (!p || typeof p.id !== 'string' || !configs[p.id] || !Array.isArray(p.items)) {
+              throw new Error('Se requiere client_payload con id permitido e items[] válido.');
+            }
+            if (p.items.length > 500) throw new Error('Demasiadas filas para un yacimiento.');
+            const requerido=['Fila'];
+            for(let i=1;i<=6;i++) requerido.push(`SecuenciaPozo${i}`,`TPNPozo${i}`,`FechaFracPozo${i}`);
+            for(const [idx,row] of p.items.entries()){
+              if(!row || typeof row!=='object' || Array.isArray(row))
+                throw new Error('items['+idx+'] no es un objeto.');
+              const faltan=requerido.filter(k=>!Object.prototype.hasOwnProperty.call(row,k));
+              if(faltan.length)throw new Error('items['+idx+'] sin columnas: '+faltan.join(', '));
+            }
+            const cfg=configs[p.id];
+            // Evita escribir una actualización anterior a la ya publicada.
+            const owner=context.repo.owner, repo=context.repo.repo, path=cfg.archivo;
+            let sha;
+            let anterior;
+            try {
+              const result=await github.rest.repos.getContent({owner,repo,path});
+              if (Array.isArray(result.data)) throw new Error('La ruta apunta a una carpeta.');
+              sha=result.data.sha;
+              anterior=JSON.parse(Buffer.from(result.data.content,'base64').toString('utf8'));
+            }catch(err){if(err.status!==404)throw err;}
+            const recibido=typeof p.lastUpdate==='string' ? p.lastUpdate : new Date().toISOString();
+            if(!Number.isFinite(Date.parse(recibido))) throw new Error('lastUpdate no es una fecha válida.');
+            if(anterior?.lastUpdate && Number.isFinite(Date.parse(anterior.lastUpdate)) &&
+              Date.parse(recibido)<Date.parse(anterior.lastUpdate)){
+              core.info('Evento antiguo descartado para '+p.id);return;
+            }
+            const obj={id:p.id,nombre:cfg.nombre,color:cfg.color,hoja:cfg.hoja,
+              estado:'con_datos',lastUpdate:recibido,items:p.items};
+            const content=Buffer.from(JSON.stringify(obj)).toString('base64');
+            const args={owner,repo,path,message:'Actualizar '+cfg.nombre+' desde Teams',content};
+            if(sha)args.sha=sha;
+            // El contenido final de cada yacimiento se gestiona por separado.
+            await github.rest.repos.createOrUpdateFileContents(args);
+            core.info(cfg.archivo+' actualizado, '+p.items.length+' filas.');
+
