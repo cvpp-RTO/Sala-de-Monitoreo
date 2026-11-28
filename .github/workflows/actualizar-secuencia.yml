@@ -1,0 +1,63 @@
+name: Actualizar secuencia de fractura
+on:
+  repository_dispatch:
+    types: [update-sequence]
+permissions:
+  contents: write
+concurrency:
+  group: sala-sequence-${{ github.event.client_payload.id }}
+  cancel-in-progress: false
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validar y publicar revisión completa
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const p=context.payload.client_payload;
+            if(!p || !['la-calera','bajo-del-choique'].includes(p.id)) throw Error('Yacimiento inválido');
+            const c=p.control;
+            if(!c || typeof c!=='object' || Array.isArray(c) || !Array.isArray(p.items)) throw Error('Faltan control o items');
+            const status=String(c.Estado||'').trim().toUpperCase();
+            if(!['VIGENTE','EN REVISIÓN','DESACTUALIZADA'].includes(status)) throw Error('Estado inválido');
+            const published=Date.parse(p.lastUpdate||'');
+            if(!Number.isFinite(published)||published>Date.now()+120000) throw Error('lastUpdate inválido');
+            const fields=['PAD','Revision','Estado','ValidadoEn','ValidoHasta','ValidadoPor','Comentario',...Array.from({length:6},(_,i)=>'Pozo'+(i+1))];
+            const control=Object.fromEntries(fields.map(k=>[k,String(c[k]??'').trim()]));
+            control.Estado=status;
+            const key=x=>String(x).replace(/\(h\)/ig,'').replace(/\s+/g,'').toLowerCase();
+            const names=Array.from({length:6},(_,i)=>control['Pozo'+(i+1)]);
+            const active=names.filter(Boolean).map(key);
+            const isWall=s=>{const m=String(s).match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?$/);if(!m)return false;const d=new Date(Date.UTC(+m[1],+m[2]-1,+m[3],+m[4],+m[5],+(m[6]||0)));return d.getUTCFullYear()===+m[1]&&d.getUTCMonth()===+m[2]-1&&d.getUTCDate()===+m[3]&&d.getUTCHours()===+m[4]&&d.getUTCMinutes()===+m[5]&&d.getUTCSeconds()===+(m[6]||0);};
+            let items=[];
+            // Para invalidar una revisión basta publicar el control: no se bloquea por filas a medio editar.
+            if(status==='VIGENTE'){
+              if(!control.PAD||!control.Revision||!control.ValidadoPor||!active.length||new Set(active).size!==active.length||!isWall(control.ValidadoEn)||!isWall(control.ValidoHasta))throw Error('Control incompleto o inválido');
+              const v=Date.parse(control.ValidadoEn.replace(' ','T')+'-03:00'), e=Date.parse(control.ValidoHasta.replace(' ','T')+'-03:00');
+              if(v>published||e<=v||e<=Date.now())throw Error('Vigencia inválida o vencida');
+              if(!p.items.length||p.items.length>600)throw Error('Rango de secuencia inválido (1–600)');
+              const seen=new Set();
+              items=p.items.map((r,i)=>{
+                if(!Array.isArray(r)||r.length!==9||Number(r[0])!==i+1)throw Error('Secuencia no correlativa en fila '+(i+1));
+                let count=0;
+                const stages=r.slice(1,7).map((x,j)=>{
+                  if(x==null||String(x).trim()==='')return null;
+                  const m=String(x).trim().match(/^E?([1-9]\d*)$/i);if(!m||!names[j])throw Error('Etapa inválida o pozo vacío');
+                  const id=key(names[j])+':'+m[1];if(seen.has(id))throw Error('Etapa repetida');seen.add(id);count++;return Number(m[1]);
+                });
+                if(count<1||count>2)throw Error('Una o dos etapas por fila');
+                return [i+1,...stages,String(r[7]??''),String(r[8]??'')];
+              });
+            }
+            const owner=context.repo.owner,repo=context.repo.repo,path='secuencia-'+p.id+'.json';
+            let sha,previous;
+            try{const result=await github.rest.repos.getContent({owner,repo,path});sha=result.data.sha;previous=JSON.parse(Buffer.from(result.data.content,'base64').toString('utf8'));}catch(err){if(err.status!==404)throw err;}
+            if(previous?.lastUpdate&&Date.parse(previous.lastUpdate)>published){core.info('Evento anterior descartado');return;}
+            // En revisión: se conserva última matriz publicada, pero jamás como vigente.
+            if(status!=='VIGENTE'&&previous){items=previous.items||[];for(const k of fields){if(k==='Estado'||k==='Comentario')continue;control[k]=previous.control?.[k]||control[k];}}
+            if(previous && JSON.stringify(previous.control)===JSON.stringify(control) && JSON.stringify(previous.items)===JSON.stringify(items)){core.info('Sin cambios de secuencia; no se realiza commit.');return;}
+            const obj={id:p.id,lastUpdate:p.lastUpdate,control,items};
+            const args={owner,repo,path,message:'Publicar secuencia '+p.id+' · '+status,content:Buffer.from(JSON.stringify(obj)).toString('base64')};if(sha)args.sha=sha;
+            await github.rest.repos.createOrUpdateFileContents(args);
+            core.info('Secuencia publicada: '+p.id+' · '+status+' · '+items.length+' filas');
