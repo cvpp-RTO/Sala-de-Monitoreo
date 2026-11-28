@@ -1,4 +1,4 @@
-/* Sala / OPS v5.1. HTML/CSS/JS nativo, sin frameworks ni dependencias CDN.
+/* Sala / OPS v6.1, base operativa v5.1. HTML/CSS/JS nativo, sin frameworks ni dependencias CDN.
  * En web, lee cada 30 segundos data-la-calera.json y data-bajo-del-choique.json.
  * Contrato: cada archivo tiene {id, lastUpdate, items:[...]}.
  * Cada items[] contiene formato compatible con la salida original del Excel:
@@ -6,19 +6,27 @@
  */
 'use strict';
 const KPI_CATALOG = [
-  {id:'wells', label:'Pozos', unit:'configurados', glyph:'◎', hint:'Pozos con configuración en las hojas'},
-  {id:'planned', label:'Etapas planificadas', unit:'etapas de diseño', glyph:'▦', hint:'Suma de etapas declaradas en Excel'},
-  {id:'done', label:'Etapas realizadas', unit:'con fecha de fractura', glyph:'✓', hint:'Fracturado con fecha válida'},
-  {id:'pending', label:'Etapas pendientes', unit:'por ejecutar', glyph:'◷', hint:'Planificadas menos realizadas'},
-  {id:'progress', label:'Avance fractura', unit:'del programa', glyph:'◉', hint:'Etapas realizadas / etapas planificadas'},
-  {id:'today', label:'Etapas del día', unit:'día de referencia del Excel', glyph:'◴', hint:'Fracturas fechadas el día de referencia'},
-  {id:'yesterday', label:'Etapas día anterior', unit:'día anterior al Excel', glyph:'◶', hint:'Fracturas fechadas el día anterior'},
-  {id:'velocity5', label:'Velocidad 5 días', unit:'etapas/día · 5 días cerrados', glyph:'↗', hint:'Etapas de los 5 días calendario cerrados previos a la fecha de corte / 5'},
-  {id:'velocityCal', label:'Velocidad acumulada', unit:'etapas/día calendario', glyph:'≋', hint:'Etapas / días desde primera fractura hasta fecha de referencia'},
-  {id:'forecast', label:'Fin estimado', unit:'proyección por velocidad 5 d', glyph:'◈', hint:'Días restantes = etapas pendientes / velocidad últimos 5 días'},
-  {id:'lastFrac', label:'Última fractura', unit:'último registro realizado', glyph:'◉', hint:'Fecha más reciente de fractura'}
+  {id:'planned',label:'Etapas programadas',unit:'etapas de diseño',glyph:'▦',hint:'Suma de las etapas programadas en el Excel'},
+  {id:'done',label:'Etapas realizadas',unit:'con fecha de fractura válida',glyph:'✓',hint:'Cantidad de etapas con fecha de fractura válida'},
+  {id:'pending',label:'Etapas pendientes',unit:'por ejecutar',glyph:'◷',hint:'Programadas menos realizadas'},
+  {id:'progress',label:'Avance del PAD',unit:'del programa',glyph:'◉',hint:'Realizadas / programadas × 100'},
+  {id:'yesterday',label:'Etapas del día anterior',unit:'ayer · hora argentina',glyph:'◶',hint:'Etapas fechadas en el día calendario anterior'},
+  {id:'today',label:'Etapas del día',unit:'hoy · parcial · hora argentina',glyph:'◴',hint:'Etapas fechadas en el día calendario actual'},
+  {id:'velocity7',label:'Velocidad últimos 7 días',unit:'etapas/día · 7 días completos',glyph:'↗',hint:'Etapas de ayer y seis días anteriores / 7, incluidos ceros en períodos con cobertura'},
+  {id:'remainingDays',label:'Días restantes estimados',unit:'días · ritmo 7 d',glyph:'◷',hint:'Pendientes / velocidad últimos siete días completos'},
+  {id:'forecast',label:'Fecha estimada de finalización',unit:'al ritmo de los últimos 7 días',glyph:'◈',hint:'Fecha y hora actual + días restantes estimados'},
+  {id:'required',label:'Velocidad requerida',unit:'etapas/día · escenario local',glyph:'↗',hint:'Pendientes / días disponibles hasta el final de la fecha objetivo'}
 ];
-const DEFAULT_KPI = ['wells','planned','done','pending','progress','today','velocity5','forecast'];
+const DEFAULT_KPI = ['planned','done','pending','progress','yesterday','today','velocity7','remainingDays','forecast','required'];
+const DEFAULT_MOBILE_KPI = ['progress','planned','done','pending','yesterday','today','velocity7','remainingDays','forecast','required'];
+const COMPONENTS=[{id:'weekly',label:'Gráfico de etapas · 7 días'},{id:'wells',label:'Avance individual por pozo'},{id:'simulation',label:'Simulador de finalización'},{id:'sensitivity',label:'Tabla de sensibilidad de fechas'}];
+const DEFAULT_COMPONENTS=['weekly','wells','simulation','sensitivity'];
+const DEFAULT_MOBILE_COMPONENTS=['weekly','simulation','sensitivity'];
+const KNOWN_KPI=new Set(KPI_CATALOG.map(k=>k.id));
+function normalizeMetrics(raw,fallback){if(!Array.isArray(raw))return fallback.slice();const ids=[...new Set(raw.filter(id=>KNOWN_KPI.has(id)))];return ids.length?ids:fallback.slice()}
+function normalizeComponents(raw,fallback){return Array.isArray(raw)?[...new Set(raw.filter(id=>COMPONENTS.some(c=>c.id===id)))]:fallback.slice()}
+function currentMetrics(){return state.view==='movil'?state.mobileMetrics:state.metrics;}
+function currentComponents(){return state.view==='movil'?state.mobileComponents:state.components;}
 const fmtN = n => Number.isFinite(n) ? new Intl.NumberFormat('es-AR',{maximumFractionDigits:0}).format(n) : '—';
 const fmtDec = n => Number.isFinite(n) ? new Intl.NumberFormat('es-AR',{minimumFractionDigits:1,maximumFractionDigits:1}).format(n) : '—';
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -32,13 +40,26 @@ const state={
   raw:null, model:[], view:['pozos','kpi','movil'].includes(params.get('vista'))?params.get('vista'):(params.get('modo')==='gerencial'?'movil':'pozos'),
   yard:params.get('yacimiento')||'todos',
   sidebarCollapsed:storage.get('sala_sidebar_collapsed_v3',false),
-  metrics:requestedMetrics.length?requestedMetrics:storage.get('sala_metrics_v1',DEFAULT_KPI),
+  metrics:normalizeMetrics(storage.get('sala_metrics_desktop_v61',DEFAULT_KPI),DEFAULT_KPI),
+  mobileMetrics:normalizeMetrics(storage.get('sala_metrics_mobile_v61',DEFAULT_MOBILE_KPI),DEFAULT_MOBILE_KPI),
+  components:normalizeComponents(storage.get('sala_components_desktop_v61',DEFAULT_COMPONENTS),DEFAULT_COMPONENTS),
+  mobileComponents:normalizeComponents(storage.get('sala_components_mobile_v61',DEFAULT_MOBILE_COMPONENTS),DEFAULT_MOBILE_COMPONENTS),
+  targets:storage.get('sala_targets_v61',{})||{},
   hidden:storage.get('sala_wells_hidden_v1',{}),
   autoScroll:storage.get('sala_scroll_v1',true),
   light:storage.get('sala_light_v1',false),
   lastRead:null,lastError:null,lastSignature:'',refreshSeconds:30, dataMode:'', manualUpload:false
 };
 
+if(requestedMetrics.length && state.view!=='pozos') {if(state.view==='movil')state.mobileMetrics=requestedMetrics;else state.metrics=requestedMetrics;}
+if(params.has('componentes')&&state.view!=='pozos'){const ids=normalizeComponents((params.get('componentes')||'').split(','),[]);if(state.view==='movil')state.mobileComponents=ids;else state.components=ids;}
+// Excel representa fechas locales sin zona. Trabajamos con reloj argentino en UTC ficticio,
+// de manera compatible con el parser operativo original.
+const AR_ZONE='America/Argentina/Buenos_Aires', DAY_MS=86400000;
+function argentinaWall(date=new Date()){
+  const parts=new Intl.DateTimeFormat('en-CA',{timeZone:AR_ZONE,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(date);
+  const d=Object.fromEntries(parts.map(x=>[x.type,x.value]));return new Date(Date.UTC(+d.year,+d.month-1,+d.day,+d.hour,+d.minute,+d.second));
+}
 function dayFromExcel(value){
   if(value===null||value===undefined||value==='')return null;
   if(typeof value==='number'||/^\d{5}(?:[.,]\d+)?$/.test(String(value).trim())){
@@ -128,32 +149,62 @@ function computeStats(yards){
     today:reference?countForOffset(0):null,yesterday:reference?countForOffset(-1):null,
     velocity5,velocityCal,forecast,lastFrac:latest,reference,perDay,allWells,events};
 }
+function kpiStats(yards, now=argentinaWall()){
+  const s=computeStats(yards), active=yards.filter(y=>y.hasData), today=new Date(dayKey(now)+'T00:00:00Z');
+  const dates=Array.from({length:7},(_,i)=>addDays(today,i-7));
+  const coverage=active.map(y=>{
+    const first=y.events.map(e=>e.date).sort((a,b)=>a-b)[0];
+    const t=Date.parse(y.lastUpdate||''); const published=Number.isFinite(t)?argentinaWall(new Date(t)):null;
+    const last=y.events.map(e=>e.date).sort((a,b)=>b-a)[0];
+    return {first:first?dayKey(first):null,through:published?dayKey(published):last?dayKey(last):null,published,perDay:computeStats([y]).perDay};
+  });
+  function count(d,closed){
+    const key=dayKey(d), next=dayKey(addDays(d,1));
+    if(!coverage.length)return null;
+    if(!coverage.every(c=>c.first&&c.first<=key&&c.through&&(closed?c.through>=next:c.through>=key)))return null;
+    return s.perDay[key]||0;
+  }
+  const weekly=dates.map(d=>({date:d,count:count(d,true)}));
+  const rate=weekly.every(d=>d.count!==null)?weekly.reduce((a,x)=>a+x.count,0)/7:null;
+  let days=s.planned&&s.pending===0?0:rate>0?s.pending/rate:null;
+  // Dos frentes pueden trabajar en paralelo: el último en terminar define el plazo conjunto.
+  if(active.length>1){const individual=active.map(y=>kpiStats([y],now).days);days=individual.every(n=>n!==null)?Math.max(...individual):null;}
+  const forecast=days===0?s.lastFrac:days!==null?addDays(now,days):null;
+  return {...s,now,weekly,velocity7:rate,today:count(today,false),yesterday:weekly[6].count,days,forecast,
+    active,partial:active.length<yards.length};
+}
+function validTarget(value){return typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value+'T00:00:00Z'))&&dayKey(new Date(value+'T00:00:00Z'))===value}
+function getTarget(y){const t=state.targets[y.id];return validTarget(t)?t:'';}
+function scenario(s,target){
+  const available=validTarget(target)?(new Date(target+'T00:00:00Z').getTime()+DAY_MS-s.now.getTime())/DAY_MS:null;
+  return {available,required:s.planned&&available>0?s.pending/available:null};
+}
+const fmt2=n=>Number.isFinite(n)?new Intl.NumberFormat('es-AR',{minimumFractionDigits:2,maximumFractionDigits:2}).format(n):'—';
 function metricValue(id,s){
+  if(!s.planned)return '—';
   switch(id){
-    case'wells':return fmtN(s.wells);
     case'planned':return fmtN(s.planned);
     case'done':return fmtN(s.done);
     case'pending':return fmtN(s.pending);
-    case'progress':return s.planned?fmtDec(s.progress*100)+'%':'—';
-    case'today':return s.today===null?'—':fmtN(s.today);
-    case'yesterday':return s.yesterday===null?'—':fmtN(s.yesterday);
-    case'velocity5':return fmtDec(s.velocity5);
-    case'velocityCal':return fmtDec(s.velocityCal);
+    case'progress':return fmtDec(s.progress*100)+'%';
+    case'today':return fmtN(s.today);
+    case'yesterday':return fmtN(s.yesterday);
+    case'velocity7':return fmtDec(s.velocity7);
+    case'remainingDays':return fmtDec(s.days);
     case'forecast':return dateLabel(s.forecast);
-    case'lastFrac':return dateLabel(s.lastFrac);
+    case'required':return s.active.length===1?fmt2(scenario(s,getTarget(s.active[0])).required):'Por frente';
     default:return '—';
   }
 }
 function metricCard(item, stats){
-  const isDate=['forecast','lastFrac'].includes(item.id);
   const value=metricValue(item.id,stats);
-  return `<article class="metric-card" title="${esc(item.hint)}">
+  return `<article class="metric-card ${item.id==='progress'?'progress-card':''}" data-metric-id="${item.id}" title="${esc(item.hint)}">
     <div class="metric-top"><span>${esc(item.label)}</span><span class="metric-glyph">${item.glyph}</span></div>
-    <div class="metric-value${isDate?' date':''}">${esc(value)}</div>
+    <div class="metric-value${['forecast','required'].includes(item.id)?' date':''}">${esc(value)}</div>
     ${item.id==='progress'?`<div class="progress-track"><span style="width:${Math.min(100,stats.progress*100).toFixed(1)}%"></span></div>`:''}
     <div class="metric-foot${item.id==='done'?' emph':''}">${esc(item.unit)}</div></article>`;
 }
-function renderMetricGrid(stats,ids=state.metrics){
+function renderMetricGrid(stats,ids=currentMetrics()){
   const valid=ids.map(id=>KPI_CATALOG.find(k=>k.id===id)).filter(Boolean);
   return `<div class="metric-grid">${valid.map(m=>metricCard(m,stats)).join('')||'<div class="empty-state">No hay KPI seleccionados.</div>'}</div>`;
 }
@@ -178,14 +229,14 @@ function yardCard(y){
 }
 function safeColor(s){return /^#[0-9a-fA-F]{6}$/.test(String(s))?s:'#79aaff'}
 function dailyChart(stats){
-  if(!stats.reference)return '<div class="empty-state">Sin registros para calcular la tendencia.</div>';
-  const dates=Array.from({length:7},(_,i)=>addDays(stats.reference,i-6));
-  const nums=dates.map(x=>stats.perDay[dayKey(x)]||0);
-  const max=Math.max(1,...nums);
-  return `<div class="bar-chart-wrap"><div class="bar-chart">${dates.map((d,i)=>{
-    const count=nums[i];const pct=Math.max(2,(count/max)*124);
-    return `<div class="bar-item" title="${esc(dateLabel(d))}: ${count} etapas"><span class="bar-count">${count}</span><div class="bar" style="height:${pct}px"></div><span class="bar-label">${new Intl.DateTimeFormat('es-AR',{timeZone:'UTC',day:'2-digit',month:'2-digit'}).format(d)}</span></div>`;
-  }).join('')}</div></div>`;
+  const nums=stats.weekly.map(x=>x.count), max=Math.max(4,Math.ceil(Math.max(0,...nums.map(n=>n||0))/4)*4);
+  const y=n=>136-n/max*112;
+  const xs=i=>43+i*43;
+  return `<div class="weekly-chart"><svg viewBox="0 0 350 166" role="img" aria-label="Etapas por día: ${esc(stats.weekly.map(x=>dateLabel(x.date)+': '+(x.count??'sin datos')).join('; '))}">
+    ${Array.from({length:5},(_,i)=>i*max/4).map(t=>`<line x1="28" x2="344" y1="${y(t)}" y2="${y(t)}" class="chart-grid"/><text x="23" y="${y(t)+4}" text-anchor="end" class="chart-axis">${t}</text>`).join('')}
+    ${stats.weekly.map(({date,count},i)=>`<g><title>${esc(dateLabel(date))}: ${count===null?'Sin datos':count+' etapas'}</title>${count===null?'':`<rect x="${xs(i)-14}" y="${count===0?135:y(count)}" width="28" height="${Math.max(1,count/max*112)}" rx="3" class="chart-bar"/>`}<text x="${xs(i)}" y="${count===null?127:y(count)-5}" text-anchor="middle" class="chart-number">${count??'—'}</text><text x="${xs(i)}" y="153" text-anchor="middle" class="chart-axis">${dayKey(date).slice(8,10)}/${dayKey(date).slice(5,7)}</text></g>`).join('')}
+    ${stats.velocity7===null?'':`<line x1="28" x2="344" y1="${y(stats.velocity7)}" y2="${y(stats.velocity7)}" class="chart-average"/>`}</svg>
+    <div class="chart-legend"><span><i class="chart-key"></i> Etapas realizadas</span><span><i class="chart-key avg"></i> Promedio: ${fmtDec(stats.velocity7)} e/d</span></div><p class="muted small">Ayer y los seis días anteriores. — = cobertura no confirmada.</p></div>`;
 }
 function compactWellList(stats){
   if(!stats.allWells.length)return '<p class="muted small">No hay pozos configurados.</p>';
@@ -259,21 +310,41 @@ function renderPozos(){
   }
   return html;
 }
+function simulationPanel(y,stats,showSensitivity=false,onlyTable=false){
+  const target=getTarget(y), {available,required}=scenario(stats,target), rate=stats.velocity7;
+  const comparable=required!==null&&rate!==null&&stats.pending>0;
+  const scale=Math.max(0.001,rate||0,required||0);
+  const expired=available!==null&&available<=0;
+  const status=stats.pending===0?'PAD finalizado':!target?'Seleccioná una fecha para evaluar el escenario.':expired?'Fecha objetivo vencida.':rate===null?'Sin velocidad histórica suficiente para comparar.':rate>=required?'Al ritmo actual, el objetivo es alcanzable.':'Se requiere incrementar el ritmo de fractura.';
+  const table=`<div class="sensitivity-wrap"><h4>Sensibilidad · ${esc(y.nombre)}</h4><p class="muted small">Objetivo ±3 días. Horas restantes incluidas.</p>${!target?'<p class="muted">Elegí una fecha en el simulador.</p>':`<table class="scenario-table"><thead><tr><th>Fecha objetivo</th><th>Días disp.</th><th>Etapas/día</th></tr></thead><tbody>${[-3,-2,-1,0,1,2,3].map(i=>{const d=dayKey(addDays(new Date(target+'T00:00:00Z'),i)),sc=scenario(stats,d);return `<tr class="${i===0?'scenario-selected':''}"><td><button class="scenario-date" data-target-yard="${esc(y.id)}" data-target-date="${d}">${dateLabel(new Date(d+'T00:00:00Z'))}${i===0?' •':''}</button></td><td>${sc.available>0?fmt2(sc.available):'—'}</td><td class="${sc.required!==null&&rate!==null?(sc.required>rate?'scenario-bad':'scenario-good'):''}">${fmt2(sc.required)}</td></tr>`}).join('')}</tbody></table>`}</div>`;
+  if(onlyTable)return `<article class="panel">${table}</article>`;
+  return `<article class="panel simulation-panel"><h3>Simulador de finalización · ${esc(y.nombre)}</h3><p class="muted small">Escenario individual. No modifica Excel ni GitHub.</p><div class="sim-summary"><div><small>Fin estimado al ritmo real</small><strong>${dateLabel(stats.forecast)}</strong></div><div><small>Etapas pendientes</small><strong>${fmtN(stats.pending)}</strong></div></div>
+    <div class="target-controls"><label for="target-${esc(y.id)}">Fecha objetivo</label><input type="date" id="target-${esc(y.id)}" data-target-input="${esc(y.id)}" min="${dayKey(stats.now)}" value="${esc(target)}"><button type="button" class="btn subtle" data-target-clear="${esc(y.id)}">Limpiar</button></div>
+    <div class="target-offsets">${[-3,-1,1,3].map(n=>`<button class="btn subtle" data-target-yard="${esc(y.id)}" data-target-offset="${n}" ${target?'':'disabled'}>${n>0?'+':''}${n} d</button>`).join('')}</div>
+    <div class="sim-summary sim-output"><div><small>Días disponibles</small><strong>${available>0?fmt2(available):'—'}</strong></div><div><small>Velocidad requerida</small><strong>${fmt2(required)} <small>e/d</small></strong></div></div>
+    ${comparable?`<div class="sim-bars"><div><span>Velocidad real · 7 días</span><strong>${fmt2(rate)} e/d</strong></div><div class="progress-track"><span style="width:${rate/scale*100}%;background:var(--accent)"></span></div><div><span>Velocidad requerida</span><strong>${fmt2(required)} e/d</strong></div><div class="progress-track"><span style="width:${required/scale*100}%;background:${required>rate?'var(--danger)':'var(--success)'}"></span></div></div>`:''}
+    <p class="scenario-status ${comparable?(required>rate?'scenario-bad':'scenario-good'):''}">${esc(status)}</p><p class="muted small">Límite: fin del día objetivo (hora argentina). Se consideran fracciones del día. La proyección supone ritmo constante.</p>${showSensitivity?table:''}</article>`;
+}
 function renderKpi(){
-  const stats=computeStats(selectedYards());
-  const mobile=state.view==='movil';
-  let actions=`<button class="btn subtle" data-action="config">Elegir indicadores</button><button class="btn primary" data-action="share">Copiar enlace</button>`;
-  let html=titleTop('INDICADORES DE FRACTURA',mobile?'Vista móvil':'Tableros KPI',
-     `Indicadores configurables. ${referenceText(stats)}.`,actions);
-  html+=`<div class="controls-row">${filterButtons()}<button class="btn ${mobile?'active':''}" data-nav="${mobile?'kpi':'movil'}">${mobile?'Volver a KPI':'Abrir vista móvil ↗'}</button></div>`;
-  if(selectedYards().every(y=>!y.hasData))html+=alertBanner('No hay datos para los filtros seleccionados. Los KPI se muestran sin valores hasta que exista la hoja del yacimiento.','info');
+  const selected=selectedYards(),stats=kpiStats(selected),mobile=state.view==='movil',components=currentComponents();
+  const pub=selected.filter(y=>y.hasData).map(y=>Date.parse(y.lastUpdate||'')).filter(Number.isFinite).sort((a,b)=>a-b)[0];
+  let html=titleTop(mobile?'CONSULTA RÁPIDA · CELULAR':'INDICADORES DE FRACTURA',mobile?'Vista móvil':'Tableros KPI',`Día operativo: ${dateLabel(stats.now)} · hora argentina.`, `<button class="btn subtle" data-action="config">Configurar vista</button><button class="btn primary" data-action="share">Copiar enlace</button>${!mobile?'<button class="btn subtle" data-action="fullscreen">Pantalla completa</button>':''}`);
+  html+=`<div class="controls-row">${filterButtons()}<button class="btn" data-nav="${mobile?'kpi':'movil'}">${mobile?'Volver a KPI':'Abrir vista móvil ↗'}</button></div><div class="data-caption">Última publicación${stats.active.length>1?' (más antigua de la selección)':''}: <strong>${Number.isFinite(pub)?dateLabel(argentinaWall(new Date(pub)),true):'—'}</strong> · ${state.dataMode==='web'?'Consulta JSON cada 30 s':'Copia local / manual'}</div>`;
+  if(!stats.planned)html+=alertBanner('Sin pozos configurados para esta selección. No se muestran ceros ficticios.','info');
+  else if(stats.partial)html+=alertBanner('La selección incluye un yacimiento sin datos. Los resultados corresponden solo a los yacimientos con registros.','info');
+  if(stats.planned&&stats.velocity7===null)html+=alertBanner('No se puede confirmar la cobertura de los siete días completos. Las proyecciones de ritmo quedan sin valor.','info');
   html+=renderMetricGrid(stats);
-  if(!mobile){
-    html+=`<section class="section two-col"><article class="panel"><h3>Ritmo de fractura</h3><p class="muted small">Últimos 7 días de la fecha de corte del Excel</p>${dailyChart(stats)}</article><article class="panel"><h3>Detalle del avance</h3><p class="muted small">Pozos asociados al filtro activo</p>${compactWellList(stats)}</article></section>`;
-  }else{
-    html+=`<section class="section"><article class="panel mobile-well-panel"><h3>Avance de pozos</h3>${compactWellList(stats)}</article></section>`;
+  const ordered=components.slice();
+  // Si el KPI requerido es visible, el selector de fecha sigue disponible aunque se oculte su panel.
+  if((currentMetrics().includes('required')||ordered.includes('sensitivity'))&&!ordered.includes('simulation'))ordered.unshift('targetOnly');
+  for(const id of ordered){
+    if(id==='weekly')html+=`<section class="section"><article class="panel"><h3>Etapas por día</h3><p class="muted small">Ventana móvil de 7 días calendario completos</p>${dailyChart(stats)}</article></section>`;
+    if(id==='wells')html+=`<section class="section"><article class="panel"><h3>Avance individual por pozo</h3><p class="muted small">Realizadas / programadas</p>${compactWellList(stats)}</article></section>`;
+    if(id==='targetOnly')html+=`<section class="section scenario-grid">${stats.active.map(y=>`<article class="panel"><h3>Fecha objetivo · ${esc(y.nombre)}</h3><div class="target-controls"><label for="target-${esc(y.id)}">Escenario individual</label><input type="date" id="target-${esc(y.id)}" data-target-input="${esc(y.id)}" min="${dayKey(stats.now)}" value="${esc(getTarget(y))}"><button type="button" class="btn subtle" data-target-clear="${esc(y.id)}">Limpiar</button></div></article>`).join('')}</section>`;
+    if(id==='simulation')html+=`<section class="section scenario-grid">${stats.active.map(y=>simulationPanel(y,kpiStats([y],stats.now))).join('')||'<article class="panel muted">Simulador: sin etapas programadas.</article>'}</section>`;
+    if(id==='sensitivity')html+=`<section class="section scenario-grid">${stats.active.map(y=>simulationPanel(y,kpiStats([y],stats.now),false,true)).join('')}</section>`;
   }
-  html+=`<p class="kpi-description">Los valores se calculan a partir del JSON publicado. La velocidad de 5 días utiliza los cinco días calendario completos anteriores a la fecha de corte. «Fin estimado» es una extrapolación matemática. Los estados especiales no se consideran etapas realizadas sin fecha válida. Al compartir el enlace también se comparte la selección de tarjetas.</p>`;
+  html+=`<p class="kpi-description">Días completos: 00:00–24:00 hora argentina. Los días sin fractura cuentan como cero dentro del período cubierto; antes del primer registro o después del último día confirmado de publicación se indica —. La última publicación no certifica que el reporte esté completo. La velocidad se divide por 7; el día actual se excluye. Las proyecciones usan la fecha actual y el ritmo de 7 días. En ambos yacimientos, el fin estimado corresponde al último frente en terminar. Los escenarios se guardan solo en este navegador, por yacimiento. La configuración del escenario no se incluye al copiar el enlace.</p>`;
   return html;
 }
 function updateStatus(){
@@ -281,7 +352,7 @@ function updateStatus(){
   const offline=location.protocol==='file:';
   const isLocal=state.dataMode==='local' || state.dataMode==='manual';
   const ok=Boolean(state.raw)&&!err;
-  const text=err?(state.raw?'Error de actualización':'Sin datos JSON'):ok?(isLocal?'DATOS LOCALES · NO LIVE':`JSON ${new Intl.DateTimeFormat('es-AR',{hour:'2-digit',minute:'2-digit'}).format(state.lastRead)}`):'Consultando…';
+  const text=err?(state.raw?'Error de actualización':'Sin datos JSON'):ok?(isLocal?'DATOS LOCALES · NO LIVE':`JSON ${new Intl.DateTimeFormat('es-AR',{timeZone:AR_ZONE,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(state.lastRead)}`):'Consultando…';
   document.getElementById('syncLabel').textContent=text;
   document.getElementById('sideStatus').textContent=err?'Error de lectura':ok?(isLocal?'Archivo local · sin sincronización':'JSON disponible · automático'):'Consultando JSON';
   for(const id of ['sideDot','topDot'])document.getElementById(id).className='live-dot'+(err?' err':ok?' ok':'');
@@ -322,8 +393,8 @@ function urlForCurrent(){
   const url=new URL(location.href);
   url.searchParams.set('vista',state.view);
   url.searchParams.set('yacimiento',state.yard);
-  if(state.view==='kpi'||state.view==='movil')url.searchParams.set('metricas',state.metrics.join(','));
-  else url.searchParams.delete('metricas');
+  if(state.view==='kpi'||state.view==='movil'){url.searchParams.set('metricas',currentMetrics().join(','));url.searchParams.set('componentes',currentComponents().join(','));}
+  else {url.searchParams.delete('metricas');url.searchParams.delete('componentes');}
   url.searchParams.delete('modo');
   return url.toString();
 }
@@ -348,9 +419,35 @@ async function copyCurrentUrl(){
     text.remove();
   }
 }
+function kpiRow(k, checked, scope){
+  return `<div class="kpi-option" data-kpi-row="${k.id}" data-scope="${scope}">
+    <label class="kpi-option-label"><input type="checkbox" data-kpi="${k.id}" ${checked?'checked':''}><span>${esc(k.label)}</span></label>
+    <div class="order-arrows"><button type="button" data-move-kpi="up" aria-label="Subir ${esc(k.label)}" title="Subir">↑</button><button type="button" data-move-kpi="down" aria-label="Bajar ${esc(k.label)}" title="Bajar">↓</button></div>
+  </div>`;
+}
+function drawKpiSettings(containerId, selected, scope){
+  const catalog=containerId.includes('Component')?COMPONENTS:KPI_CATALOG;
+  const byId=new Map(catalog.map(k=>[k.id,k]));
+  const ordered=[...selected,...catalog.map(k=>k.id).filter(id=>!selected.includes(id))];
+  document.getElementById(containerId).innerHTML=ordered.map(id=>kpiRow(byId.get(id),selected.includes(id),scope)).join('');
+}
+function configuredMetrics(containerId){
+  return [...document.querySelectorAll(`#${containerId} .kpi-option`)]
+    .filter(row=>row.querySelector('input[type="checkbox"]').checked)
+    .map(row=>row.dataset.kpiRow);
+}
+function moveMetric(button){
+  const row=button.closest('.kpi-option');if(!row)return;
+  const adjacent=button.dataset.moveKpi==='up'?row.previousElementSibling:row.nextElementSibling;
+  if(!adjacent)return;
+  if(button.dataset.moveKpi==='up')adjacent.before(row);else adjacent.after(row);
+}
 function openSettings(){
   const dialog=document.getElementById('settingsDialog');
-  document.getElementById('metricSettings').innerHTML=KPI_CATALOG.map(k=>`<label class="setting-check"><input type="checkbox" data-kpi="${k.id}" ${state.metrics.includes(k.id)?'checked':''}><span>${esc(k.label)}</span></label>`).join('');
+  drawKpiSettings('metricSettings',state.metrics,'desktop');
+  drawKpiSettings('mobileMetricSettings',state.mobileMetrics,'mobile');
+  drawKpiSettings('desktopComponentSettings',state.components,'desktop-components');
+  drawKpiSettings('mobileComponentSettings',state.mobileComponents,'mobile-components');
   const wells=state.model.flatMap(y=>y.wells.map(w=>({y,w})));
   document.getElementById('wellSettings').innerHTML=wells.length?wells.map(({y,w})=>{
     const hidden=(state.hidden[y.id]||[]).includes(w.name);
@@ -360,8 +457,9 @@ function openSettings(){
   dialog.showModal();
 }
 function saveSettings(){
-  const ms=[...document.querySelectorAll('#metricSettings input:checked')].map(e=>e.dataset.kpi);
-  if(!ms.length){showToast('Elegí al menos un KPI.');return}
+  const ms=configuredMetrics('metricSettings');
+  const mobileMs=configuredMetrics('mobileMetricSettings');
+  if(!ms.length||!mobileMs.length){showToast('Elegí al menos un indicador por vista.');return}
   const hidden={};
   for(const y of state.model){
     const cbs=[...document.querySelectorAll(`#wellSettings input[data-well-yard="${CSS.escape(y.id)}"]`)];
@@ -369,15 +467,20 @@ function saveSettings(){
     if(cbs.length&&!checked.length){showToast('Dejá al menos un pozo visible por yacimiento.');return}
     hidden[y.id]=cbs.filter(x=>!x.checked).map(x=>x.dataset.well);
   }
-  state.metrics=ms;state.hidden=hidden;
+  state.metrics=ms;state.mobileMetrics=mobileMs;state.hidden=hidden;
+  state.components=configuredMetrics('desktopComponentSettings');state.mobileComponents=configuredMetrics('mobileComponentSettings');
+  storage.set('sala_components_desktop_v61',state.components);storage.set('sala_components_mobile_v61',state.mobileComponents);
   state.autoScroll=document.getElementById('autoScrollToggle').checked;
-  storage.set('sala_metrics_v1',ms);storage.set('sala_wells_hidden_v1',hidden);storage.set('sala_scroll_v1',state.autoScroll);
+  storage.set('sala_metrics_desktop_v61',ms);storage.set('sala_metrics_mobile_v61',mobileMs);storage.set('sala_wells_hidden_v1',hidden);storage.set('sala_scroll_v1',state.autoScroll);
   document.getElementById('settingsDialog').close();
   updateAddress(true);render();showToast('Configuración guardada en este dispositivo.');
 }
 function resetSettings(){
-  state.metrics=DEFAULT_KPI.slice();state.hidden={};state.autoScroll=true;
-  document.getElementById('metricSettings').querySelectorAll('input').forEach(x=>x.checked=DEFAULT_KPI.includes(x.dataset.kpi));
+  state.metrics=DEFAULT_KPI.slice();state.mobileMetrics=DEFAULT_MOBILE_KPI.slice();state.hidden={};state.autoScroll=true;
+  drawKpiSettings('metricSettings',DEFAULT_KPI,'desktop');
+  drawKpiSettings('mobileMetricSettings',DEFAULT_MOBILE_KPI,'mobile');
+  drawKpiSettings('desktopComponentSettings',DEFAULT_COMPONENTS,'desktop-components');
+  drawKpiSettings('mobileComponentSettings',DEFAULT_MOBILE_COMPONENTS,'mobile-components');
   document.getElementById('wellSettings').querySelectorAll('input').forEach(x=>x.checked=true);
   document.getElementById('autoScrollToggle').checked=true;
 }
@@ -388,8 +491,9 @@ function receiveData(data, mode){
   if(signature!==state.lastSignature){
     state.raw=data;state.model=data.yacimientos.map(parseYard);state.lastSignature=signature;
     render();
-  }else updateStatus();
+  }else {updateStatus();refreshKpiClock();}
 }
+function refreshKpiClock(){if(state.raw&&state.view!=='pozos'&&!document.activeElement?.matches('input[type="date"]')&&!document.getElementById('settingsDialog').open){document.getElementById('mainContent').innerHTML=renderKpi();}}
 async function importLocalJson(file){
   try{
     if(!file)return;
@@ -473,7 +577,15 @@ function init(){
   document.getElementById('closeDialog').addEventListener('click',()=>document.getElementById('settingsDialog').close());
   document.getElementById('resetPrefs').addEventListener('click',resetSettings);
   document.getElementById('savePrefs').addEventListener('click',saveSettings);
+  document.getElementById('settingsDialog').addEventListener('click',e=>{const btn=e.target.closest('[data-move-kpi]');if(btn)moveMetric(btn);});
+  function storeTarget(id,value){if(validTarget(value))state.targets[id]=value;else delete state.targets[id];storage.set('sala_targets_v61',state.targets);render();}
+  document.addEventListener('change',e=>{const input=e.target.closest('[data-target-input]');if(input)storeTarget(input.dataset.targetInput,input.value);});
   document.addEventListener('click',event=>{
+    const target=event.target.closest('[data-target-yard],[data-target-clear]');
+    if(target){if(target.dataset.targetClear){storeTarget(target.dataset.targetClear,'');return;}
+      const id=target.dataset.targetYard, old=state.targets[id];let date=target.dataset.targetDate;
+      if(!date&&validTarget(old))date=dayKey(addDays(new Date(old+'T00:00:00Z'),Number(target.dataset.targetOffset)));
+      if(validTarget(date)&&date>=dayKey(argentinaWall()))storeTarget(id,date);return;}
     const el=event.target.closest('[data-nav],[data-yard],[data-open-yard],[data-action]');
     if(!el)return;
     if(el.dataset.nav){gotoView(el.dataset.nav);return}
@@ -481,6 +593,7 @@ function init(){
     if(el.dataset.openYard){gotoView('pozos',el.dataset.openYard);return}
     switch(el.dataset.action){
       case'config':openSettings();break;
+      case'fullscreen':if(document.fullscreenElement)document.exitFullscreen?.();else document.documentElement.requestFullscreen?.().catch(()=>showToast('Pantalla completa no disponible.'));break;
       case'share':copyCurrentUrl();break;
       case'manager':gotoView(state.view==='movil'?'kpi':'movil');break;
     }
@@ -490,11 +603,12 @@ function init(){
     state.view=['pozos','kpi','movil'].includes(p.get('vista'))?p.get('vista'):(p.get('modo')==='gerencial'?'movil':'pozos');
     state.yard=p.get('yacimiento')||'todos';
     const ids=(p.get('metricas')||'').split(',').filter(id=>KPI_CATALOG.some(k=>k.id===id));
-    if(ids.length)state.metrics=ids;
+    if(ids.length){if(state.view==='movil')state.mobileMetrics=ids;else if(state.view==='kpi')state.metrics=ids;}
+    if(p.has('componentes')){const c=normalizeComponents((p.get('componentes')||'').split(','),[]);if(state.view==='movil')state.mobileComponents=c;else if(state.view==='kpi')state.components=c;}
     render();
   });
   updateAddress(true);
   render();fetchData();
-  if(location.protocol!=='file:')setInterval(()=>fetchData(),state.refreshSeconds*1000);
+  if(location.protocol!=='file:')setInterval(()=>fetchData(),state.refreshSeconds*1000);else setInterval(refreshKpiClock,state.refreshSeconds*1000);
 }
 document.addEventListener('DOMContentLoaded',init);

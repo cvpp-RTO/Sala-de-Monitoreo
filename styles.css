@@ -68,3 +68,42 @@ body.mobile-mode .kpi-description{font-size:11px}
  body.mobile-mode .metric-card{min-height:126px}
 }
 body.mobile-mode .sidebar-toggle{display:none!important}
+
+.kpi-settings-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+.kpi-option{display:flex;align-items:center;gap:5px;justify-content:space-between;background:var(--raised);border:1px solid var(--stroke);border-radius:10px;padding:7px 7px 7px 11px;min-width:0}
+.kpi-option-label{display:flex;align-items:center;gap:8px;font-size:12px;min-width:0;flex:1;cursor:pointer}
+.kpi-option-label input{flex:none;accent-color:var(--accent)}
+.kpi-option-label span{overflow-wrap:anywhere}
+.order-arrows{display:flex;gap:2px;flex:none}
+.order-arrows button{width:25px;height:28px;color:var(--text);border:1px solid var(--stroke);background:var(--surface);border-radius:6px}
+.order-arrows button:hover{border-color:var(--accent)}
+.data-caption{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:-1px 0 16px;color:var(--muted);font-size:11px}
+.data-caption strong{color:var(--text);font-weight:600}
+.data-caption .live-dot{width:6px;height:6px}
+.kpi-yard-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px}
+.yard-kpi{border:1px solid var(--stroke);border-top:3px solid var(--yard-accent);border-radius:var(--radius);background:var(--surface);padding:18px}
+.yard-kpi-head{display:flex;align-items:center;gap:9px}
+.yard-kpi-head h3{margin:0;font-size:15px;flex:1}
+.yard-kpi-head>span:last-child{font-size:11px;color:var(--muted)}
+.yard-kpi-dot{width:9px;height:9px;border-radius:50%;background:var(--yard-accent)}
+.yard-kpi-progress{margin:16px 0}
+.yard-kpi-progress strong{font-size:26px;font-variant-numeric:tabular-nums}
+.yard-kpi-progress .progress-track{margin-top:8px}
+.yard-kpi-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:7px}
+.yard-kpi-stats small{display:block;color:var(--muted);font-size:10px}
+.yard-kpi-stats strong{display:block;font-size:18px;margin-top:3px;font-variant-numeric:tabular-nums}
+.yard-kpi .inline-link{margin-top:16px}
+body.mobile-mode .data-caption{align-items:flex-start;font-size:10px;gap:7px}
+body.mobile-mode .data-caption>span:last-child{width:100%;margin-left:12px}
+body.mobile-mode .metric-card.progress-card{grid-column:span 2;min-height:146px;background:linear-gradient(120deg,rgba(58,103,173,.19),var(--surface) 72%)}
+body.mobile-mode .metric-card.progress-card .metric-value{font-size:clamp(36px,10vw,50px);margin-top:10px}
+body.mobile-mode .metric-card.progress-card .progress-track{margin-top:9px;height:7px}
+body.mobile-mode .metric-card:not(.progress-card){min-height:123px}
+body.mobile-mode .page-actions{width:100%;display:flex;gap:8px}
+body.mobile-mode .page-actions .btn{flex:1}
+body.mobile-mode .filter-group{max-width:100%;width:100%;overflow-x:auto}
+@media(max-width:950px){.kpi-yard-grid{grid-template-columns:1fr}}
+@media(max-width:650px){.kpi-settings-list{grid-template-columns:1fr}.settings-dialog{max-height:92vh}.dialog-body{max-height:calc(92vh - 150px)}}
+
+/* v6.1 — gráficos y simulación, sin cambios de estilo en tabla operativa */
+.weekly-chart svg{display:block;width:100%;max-height:310px;margin:14px auto 0;max-width:760px;overflow:visible}.chart-grid{stroke:var(--stroke);stroke-width:.65}.chart-axis{fill:var(--muted);font-size:9px}.chart-number{fill:var(--text);font-size:10px;font-weight:700}.chart-bar{fill:#5796df}.chart-average{stroke:var(--success);stroke-width:1.6;stroke-dasharray:5 4}.chart-legend{display:flex;gap:15px;flex-wrap:wrap;font-size:11px;color:var(--muted);margin-top:4px}.chart-key{display:inline-block;width:10px;height:10px;background:#5796df;border-radius:2px;margin-right:5px}.chart-key.avg{background:var(--success);height:2px;width:15px;vertical-align:middle}.scenario-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:14px}.simulation-panel h3,.sensitivity-wrap h4{margin:0 0 5px}.sim-summary{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:16px 0}.sim-summary>div{border:1px solid var(--stroke);border-radius:10px;padding:12px;background:var(--raised);min-width:0}.sim-summary small{display:block;color:var(--muted);font-size:11px}.sim-summary strong{display:block;font-size:23px;line-height:1.35;margin-top:5px;font-variant-numeric:tabular-nums}.sim-summary strong small{display:inline;font-size:12px}.target-controls{display:flex;align-items:center;gap:9px;flex-wrap:wrap;border-top:1px solid var(--stroke);padding-top:13px}.target-controls label{font-weight:650;flex:1}.target-controls input{background:var(--raised);color:var(--text);border:1px solid var(--stroke);border-radius:8px;padding:8px;min-width:0;max-width:100%}.target-offsets{display:flex;gap:5px;justify-content:flex-end;margin-top:7px}.target-offsets .btn{padding:5px 10px}.sim-bars>div:not(.progress-track){display:flex;justify-content:space-between;font-size:12px;gap:8px;margin:10px 0 6px}.sim-bars .progress-track{height:10px}.scenario-status{font-weight:650;margin:14px 0 5px}.scenario-good{color:var(--success)}.scenario-bad{color:var(--danger)}.scenario-table{width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums;margin-top:10px}.scenario-table th{text-align:right;font-size:10px;color:var(--muted);font-weight:500;padding:7px 5px;border-bottom:1px solid var(--stroke)}.scenario-table td{text-align:right;padding:8px 5px;border-bottom:1px solid var(--stroke)}.scenario-table th:first-child,.scenario-table td:first-child{text-align:left}.scenario-selected{background:var(--raised);font-weight:700}.scenario-date{background:none;border:0;color:inherit;padding:0;text-decoration:underline;text-underline-offset:3px}.scenario-date:hover{color:var(--accent)}.metric-value.date{overflow-wrap:anywhere}.metric-card{min-width:0}.target-offsets button:disabled{opacity:.4;cursor:default}body.mobile-mode .scenario-grid{grid-template-columns:1fr}body.mobile-mode .target-controls label{flex-basis:100%}body.mobile-mode .target-controls input{flex:1}body.mobile-mode .chart-legend{font-size:10px;gap:9px}body.mobile-mode .metric-grid{gap:8px}body.mobile-mode .metric-card{min-height:116px}body.mobile-mode .metric-card.progress-card{min-height:124px}body.mobile-mode .page-actions{flex-wrap:wrap}body.mobile-mode .metric-top{font-size:11px}.scenario-grid>.panel{min-width:0}@media(max-width:360px){.sim-summary strong{font-size:19px}.target-controls input{width:100%}.scenario-table{font-size:11px}}

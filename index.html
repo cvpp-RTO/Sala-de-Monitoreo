@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0a1222">
   <meta name="description" content="Visualizador de pozos y KPIs de la Sala de Monitoreo de Completaciones">
   <title>Sala | Estado de pozos</title>
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=6.1">
 </head>
 <body>
   <div class="shell" id="shell">
@@ -20,7 +20,7 @@
       </nav>
       <div class="side-section-label" style="margin-top:28px">YACIMIENTOS</div>
       <div id="yardNav" class="yard-nav"></div>
-      <div class="side-bottom"><div class="status-light"><span class="live-dot" id="sideDot"></span><span id="sideStatus">Consultando JSON</span></div><small>En la web: consulta JSON cada 30 s</small><small class="side-version">VERSIÓN 5.1 · CONTROL DE SALA</small></div>
+      <div class="side-bottom"><div class="status-light"><span class="live-dot" id="sideDot"></span><span id="sideStatus">Consultando JSON</span></div><small>En la web: consulta JSON cada 30 s</small><small class="side-version">VERSIÓN 6.1 · CONTROL DE SALA</small></div>
     </aside>
     <div class="main-column">
       <header class="topbar">
@@ -47,9 +47,13 @@
   <dialog id="settingsDialog" class="settings-dialog">
     <div class="dialog-head"><div><p class="eyebrow">PREFERENCIAS</p><h2>Configurar visualización</h2></div><button id="closeDialog" type="button" class="icon-button" aria-label="Cerrar">×</button></div>
     <div class="dialog-body">
-      <p class="muted small">La configuración se guarda en este navegador. Para compartir una selección de KPI con un gerente, usá «Copiar enlace» desde el tablero.</p>
-      <h3>Indicadores visibles</h3>
-      <div id="metricSettings" class="settings-grid"></div>
+      <p class="muted small">Elegí y ordená las tarjetas de cada pantalla de forma independiente. Las flechas ↑ ↓ cambian el orden. Las preferencias se guardan en este navegador; «Copiar enlace» comparte la vista y la selección actual.</p>
+      <h3>KPI de escritorio · Sala</h3>
+      <div id="metricSettings" class="kpi-settings-list"></div>
+      <h3>Vista móvil · Celulares</h3>
+      <div id="mobileMetricSettings" class="kpi-settings-list"></div>
+      <h3>Gráficos y simulador · Escritorio</h3><div id="desktopComponentSettings" class="kpi-settings-list"></div>
+      <h3>Gráficos y simulador · Móvil</h3><div id="mobileComponentSettings" class="kpi-settings-list"></div>
       <h3>Pozos visibles en la tabla</h3>
       <div id="wellSettings" class="settings-wells"></div>
       <h3>Pantalla</h3>
@@ -60,6 +64,6 @@
   <div id="toast" role="status" aria-live="polite" class="toast" hidden></div>
   <input id="jsonFileInput" type="file" accept=".json,application/json" hidden>
   <script src="datos_locales.js" defer></script>
-  <script src="app.js" defer></script>
+  <script src="app.js?v=6.1" defer></script>
 </body>
 </html>
