@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0a1222">
   <meta name="description" content="Visualizador de pozos y KPIs de la Sala de Monitoreo de Completaciones">
   <title>Sala | Estado de pozos</title>
-  <link rel="stylesheet" href="styles.css?v=6.3">
+  <link rel="stylesheet" href="styles.css?v=6.3.1">
 </head>
 <body>
   <div class="shell" id="shell">
@@ -20,12 +20,12 @@
       </nav>
       <div class="side-section-label" style="margin-top:28px">YACIMIENTOS</div>
       <div id="yardNav" class="yard-nav"></div>
-      <div class="side-bottom"><div class="status-light"><span class="live-dot" id="sideDot"></span><span id="sideStatus">Consultando JSON</span></div><small>En la web: consulta JSON cada 30 s</small><small class="side-version">VERSIÓN 6.3 · CONTROL DE SALA</small></div>
+      <div class="side-bottom"><div class="status-light"><span class="live-dot" id="sideDot"></span><span id="sideStatus">Consultando JSON</span></div><small>En la web: consulta JSON cada 30 s</small><small class="side-version">VERSIÓN 6.3.1 · CONTROL DE SALA</small></div>
     </aside>
     <div class="main-column">
       <header class="topbar">
-        <div class="mobile-brand"><strong>SALA <span class="brand-accent">/</span> OPS</strong></div>
-        <div class="topbar-location"><button id="sidebarToggle" type="button" class="icon-button sidebar-toggle" aria-label="Mostrar u ocultar menú" aria-expanded="true" title="Ocultar menú lateral">☰</button><div class="breadcrumbs"><span>Sala de Monitoreo</span><span class="crumb-sep">/</span><strong id="currentBreadcrumb">Estado de pozos</strong></div></div>
+        <div class="mobile-brand"><span class="corporate-brand"><img src="logo-pluspetrol.png" alt="Pluspetrol" width="893" height="319"></span><strong>SALA <span class="brand-accent">/</span> OPS</strong></div>
+        <div class="topbar-location"><button id="sidebarToggle" type="button" class="icon-button sidebar-toggle" aria-label="Mostrar u ocultar menú" aria-expanded="true" title="Ocultar menú lateral">☰</button><span class="corporate-brand"><img src="logo-pluspetrol.png" alt="Pluspetrol" width="893" height="319"></span><div class="breadcrumbs"><span>Sala de Monitoreo</span><span class="crumb-sep">/</span><strong id="currentBreadcrumb">Estado de pozos</strong></div></div>
         <div class="top-actions">
           <div class="sync-pill" id="syncPill"><span class="live-dot" id="topDot"></span><span id="syncLabel">Sin conexión</span></div>
           <button id="importJsonBtn" class="icon-button" aria-label="Cargar JSON desde el equipo" title="Cargar JSON manualmente">⇪</button>
@@ -64,6 +64,6 @@
   <div id="toast" role="status" aria-live="polite" class="toast" hidden></div>
   <input id="jsonFileInput" type="file" accept=".json,application/json" hidden>
   <script src="datos_locales.js" defer></script>
-  <script src="app.js?v=6.3" defer></script>
+  <script src="app.js?v=6.3.1" defer></script>
 </body>
 </html>

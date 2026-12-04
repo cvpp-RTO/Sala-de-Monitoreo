@@ -121,3 +121,25 @@ body.mobile-mode .filter-group{max-width:100%;width:100%;overflow-x:auto}
 
 /* v6.3: indicadores de equivalencia y composición diaria, ambos temas. */
 .metric-equivalent{display:flex;align-items:center;justify-content:space-between;gap:6px;border-top:1px solid var(--stroke);margin-top:10px;padding-top:8px;color:var(--muted);font-size:11px;flex-wrap:wrap}.metric-equivalent strong{font-size:20px;font-variant-numeric:tabular-nums;color:var(--success);font-weight:700}.chart-bar-zipper,.chart-key.zipper{fill:#528fce;background:#528fce}.chart-bar-simulfrac,.chart-key.simulfrac{fill:#158779;background:#158779}.chart-bar-unknown,.chart-key.unknown{fill:#7b8799;background:#7b8799}.chart-zero{fill:#528fce}.chart-segment-number{fill:#fff;font-size:9px;font-weight:700;pointer-events:none}.weekly-chart .chart-average{pointer-events:none}.audit-table td{overflow-wrap:anywhere}@media(max-width:430px){.metric-equivalent{font-size:10px}.metric-equivalent strong{font-size:17px}}
+
+/* v6.3.1: identidad visual y contraste de equivalentes; sin cambios en motores. */
+:root{--equivalent-ink:#79dfbe}
+body.light{--equivalent-ink:#157347}
+.metric-equivalent strong{color:var(--equivalent-ink)}
+.metric-equivalent span{font-weight:600}
+body.light .metric-foot.emph{color:var(--equivalent-ink)}
+.corporate-brand{display:inline-flex;align-items:center;justify-content:center;flex:none;background:#fff;border:1px solid #dbe4eb;border-radius:6px;padding:4px 8px;line-height:0}
+.corporate-brand img{display:block;width:auto;height:34px;max-width:100%;object-fit:contain}
+@media(min-width:761px) and (max-width:1050px){.topbar-location{gap:8px}.corporate-brand img{height:28px}.topbar-location .breadcrumbs{font-size:11px;overflow-wrap:anywhere}}
+@media(max-width:760px){
+  .topbar-location{display:none}
+  .mobile-brand,body.mobile-mode .mobile-brand{display:flex;align-items:center;gap:9px;white-space:nowrap;min-width:0}
+  .mobile-brand .corporate-brand img{height:26px}
+  .mobile-brand strong{font-size:12px;letter-spacing:.09em}
+}
+@media(max-width:540px){
+  .topbar,body.mobile-mode .topbar{display:flex;flex-direction:column;align-items:stretch;justify-content:center;height:auto;min-height:86px;padding:8px 14px;gap:6px}
+  .topbar .top-actions{width:100%;justify-content:flex-end;gap:6px}
+  .topbar .sync-pill{margin-right:auto;min-width:0;max-width:calc(100% - 150px)}
+  .topbar .top-actions .icon-button{flex:none}
+}

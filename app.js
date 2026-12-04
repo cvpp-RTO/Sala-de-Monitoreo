@@ -1,4 +1,4 @@
-/* Sala / OPS v6.3, base operativa v6.1. HTML/CSS/JS nativo, sin frameworks ni dependencias CDN.
+/* Sala / OPS v6.3.1, base operativa v6.1. HTML/CSS/JS nativo, sin frameworks ni dependencias CDN.
  * En web, lee cada 30 segundos data-la-calera.json y data-bajo-del-choique.json.
  * Contrato: cada archivo tiene {id, lastUpdate, items:[...]}.
  * Cada items[] contiene formato compatible con la salida original del Excel:
@@ -92,7 +92,7 @@ function stageDateLabel(value, includeTime=false){
 }
 // Equivalencia del diseño de etapa, independiente de la modalidad de ejecución.
 const STAGE_EQ_FACTOR=0.8;
-const EQUIV_METRICS=new Set(['done','pending','yesterday','today']);
+const EQUIV_METRICS=new Set(['planned','done','pending','yesterday','today']);
 function normalizeMode(v){const t=String(v??'').trim().toLowerCase();return t==='zipper'?'zipper':t==='simulfrac'?'simulfrac':'unknown';}
 function modeLabel(v){return v==='zipper'?'Zipper':v==='simulfrac'?'Simulfrac':'Sin modalidad';}
 function parseYard(y){
