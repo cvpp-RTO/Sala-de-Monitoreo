@@ -1,4 +1,4 @@
-/* Sala / OPS v6.2, base operativa v6.1. HTML/CSS/JS nativo, sin frameworks ni dependencias CDN.
+/* Sala / OPS v6.3, base operativa v6.1. HTML/CSS/JS nativo, sin frameworks ni dependencias CDN.
  * En web, lee cada 30 segundos data-la-calera.json y data-bajo-del-choique.json.
  * Contrato: cada archivo tiene {id, lastUpdate, items:[...]}.
  * Cada items[] contiene formato compatible con la salida original del Excel:
@@ -90,6 +90,11 @@ function stageDateLabel(value, includeTime=false){
   if(dt)return dateLabel(dt,includeTime);
   return value===null||value===undefined||value===''?'—':String(value).trim();
 }
+// Equivalencia del diseño de etapa, independiente de la modalidad de ejecución.
+const STAGE_EQ_FACTOR=0.8;
+const EQUIV_METRICS=new Set(['done','pending','yesterday','today']);
+function normalizeMode(v){const t=String(v??'').trim().toLowerCase();return t==='zipper'?'zipper':t==='simulfrac'?'simulfrac':'unknown';}
+function modeLabel(v){return v==='zipper'?'Zipper':v==='simulfrac'?'Simulfrac':'Sin modalidad';}
 function parseYard(y){
   const items=Array.isArray(y.items)?y.items:[];
   if(items.length<1)return {...y,wells:[],events:[],hasData:false};
@@ -120,11 +125,12 @@ function parseYard(y){
       const completed=Boolean(parsed&&!future);
       const annotation=!completed&&String(frac??'').trim()?String(frac).trim():'';
       if(future||(looksLikeDate(frac)&&!parsed))issues.push({kind:'date',text:`${full} E${number}: ${future?'fecha futura':'fecha inválida'}`});
-      const candidate={number,sequence,tpn,fractured:frac,completed,annotation,fracDate:completed?parsed:null};
+      const candidate={number,sequence,tpn,fractured:frac,completed,annotation,fracDate:completed?parsed:null,mode:normalizeMode(row[`ModalidadPozo${i}`])};
       const prior=byStage.get(number);
       if(prior){
         const equal=String(prior.fractured??'').trim()===String(frac??'').trim()||(prior.completed&&completed&&+prior.fracDate===+parsed);
         issues.push({kind:equal?'duplicate':'conflict',text:`${full} E${number}: ${equal?'fila duplicada (contada una sola vez)':'fechas/estados contradictorios; etapa excluida'}`});
+        if(equal&&prior.mode!==candidate.mode)prior.mode='unknown';
         if(!equal){prior.completed=false;prior.fracDate=null;prior.fractured='REVISAR DUPLICADO';prior.annotation='REVISAR DUPLICADO';}
       }else{byStage.set(number,candidate);stages.push(candidate);}
     }
@@ -132,7 +138,7 @@ function parseYard(y){
     wells.push({id:`w${i}`,name,full,desc,plan,stages,done,pending:Math.max(0,plan-done),progress:plan?done/plan:0,
       latest:stages.filter(s=>s.completed).map(s=>s.fracDate).sort((a,b)=>b-a)[0]||null});
   }
-  const events=wells.flatMap(w=>w.stages.filter(s=>s.completed).map(s=>({date:s.fracDate,well:w.name,stage:s.number})));
+  const events=wells.flatMap(w=>w.stages.filter(s=>s.completed).map(s=>({date:s.fracDate,well:w.name,stage:s.number,mode:s.mode})));
   const ref=dayFromExcel(y.fechaReferencia)||events.map(x=>x.date).sort((a,b)=>b-a)[0]||null;
   return {...y,wells,events,issues,reference:ref,hasData:wells.length>0};
 }
@@ -175,7 +181,11 @@ function kpiStats(yards, now=argentinaWall()){
     if(!coverage.every(c=>c.first&&c.first<=key&&c.through&&(closed?c.through>=next:c.through>=key)))return null;
     return s.perDay[key]||0;
   }
-  const weekly=dates.map(d=>({date:d,count:count(d,true)}));
+  const weekly=dates.map(d=>{
+    const total=count(d,true), modes={zipper:0,simulfrac:0,unknown:0};
+    if(total!==null)for(const e of s.events)if(dayKey(e.date)===dayKey(d))modes[e.mode==='zipper'||e.mode==='simulfrac'?e.mode:'unknown']++;
+    return {date:d,count:total,...modes};
+  });
   const invalid=active.some(y=>(y.issues||[]).some(i=>i.kind!=='duplicate'));
   const rate=!invalid&&weekly.every(d=>d.count!==null)?weekly.reduce((a,x)=>a+x.count,0)/7:null;
   let days=invalid?null:s.planned&&s.pending===0?0:rate>0?s.pending/rate:null;
@@ -210,11 +220,12 @@ function metricValue(id,s){
 }
 function metricCard(item, stats){
   const value=metricValue(item.id,stats);
+  const equivalent=EQUIV_METRICS.has(item.id)?`<div class="metric-equivalent"><span>Equivalentes</span><strong>${fmtDec(stats.planned&&Number.isFinite(stats[item.id])?stats[item.id]*STAGE_EQ_FACTOR:null)}</strong></div>`:'';
   return `<article class="metric-card ${item.id==='progress'?'progress-card':''}" data-metric-id="${item.id}" title="${esc(item.hint)}">
     <div class="metric-top"><span>${esc(item.label)}</span><span class="metric-glyph">${item.glyph}</span></div>
     <div class="metric-value${['forecast','required'].includes(item.id)?' date':''}">${esc(value)}</div>
     ${item.id==='progress'?`<div class="progress-track"><span style="width:${Math.min(100,stats.progress*100).toFixed(1)}%"></span></div>`:''}
-    <div class="metric-foot${item.id==='done'?' emph':''}">${esc(item.unit)}</div>${item.id==='velocity7'?'<button type="button" class="inline-link" data-audit-velocity>Ver cálculo</button>':''}</article>`;
+    <div class="metric-foot${item.id==='done'?' emph':''}">${esc(item.unit)}</div>${equivalent}${item.id==='velocity7'?'<button type="button" class="inline-link" data-audit-velocity>Ver cálculo</button>':''}</article>`;
 }
 function renderMetricGrid(stats,ids=currentMetrics()){
   const valid=ids.map(id=>KPI_CATALOG.find(k=>k.id===id)).filter(Boolean);
@@ -244,11 +255,20 @@ function dailyChart(stats){
   const nums=stats.weekly.map(x=>x.count), max=Math.max(4,Math.ceil(Math.max(0,...nums.map(n=>n||0))/4)*4);
   const y=n=>136-n/max*112;
   const xs=i=>43+i*43;
-  return `<div class="weekly-chart"><svg viewBox="0 0 350 166" role="img" aria-label="Etapas por día: ${esc(stats.weekly.map(x=>dateLabel(x.date)+': '+(x.count??'sin datos')).join('; '))}">
+  const groups=[['zipper','Zipper'],['simulfrac','Simulfrac'],['unknown','Sin modalidad']];
+  const hasUnknown=stats.weekly.some(d=>d.count!==null&&d.unknown>0);
+  function bars(d,i){
+    if(d.count===null)return '';
+    if(d.count===0)return `<rect x="${xs(i)-14}" y="135" width="28" height="1" class="chart-zero"/>`;
+    let cumulative=0;
+    return groups.map(([key])=>{const n=d[key]||0;if(!n)return '';const base=cumulative;cumulative+=n;const h=y(base)-y(cumulative);return `<rect x="${xs(i)-14}" y="${y(cumulative)}" width="28" height="${h}" class="chart-bar-${key}"/>${h>=11?`<text x="${xs(i)}" y="${y(cumulative)+h/2+3}" text-anchor="middle" class="chart-segment-number">${n}</text>`:''}`;}).join('');
+  }
+  const describe=d=>d.count===null?'Sin datos':`${d.count} etapas · Zipper: ${d.zipper} · Simulfrac: ${d.simulfrac} · Sin modalidad: ${d.unknown}`;
+  return `<div class="weekly-chart"><svg viewBox="0 0 350 166" role="img" aria-label="Etapas por día: ${esc(stats.weekly.map(d=>dateLabel(d.date)+': '+describe(d)).join('; '))}">
     ${Array.from({length:5},(_,i)=>i*max/4).map(t=>`<line x1="28" x2="344" y1="${y(t)}" y2="${y(t)}" class="chart-grid"/><text x="23" y="${y(t)+4}" text-anchor="end" class="chart-axis">${t}</text>`).join('')}
-    ${stats.weekly.map(({date,count},i)=>`<g><title>${esc(dateLabel(date))}: ${count===null?'Sin datos':count+' etapas'}</title>${count===null?'':`<rect x="${xs(i)-14}" y="${count===0?135:y(count)}" width="28" height="${Math.max(1,count/max*112)}" rx="3" class="chart-bar"/>`}<text x="${xs(i)}" y="${count===null?127:y(count)-5}" text-anchor="middle" class="chart-number">${count??'—'}</text><text x="${xs(i)}" y="153" text-anchor="middle" class="chart-axis">${dayKey(date).slice(8,10)}/${dayKey(date).slice(5,7)}</text></g>`).join('')}
+    ${stats.weekly.map((d,i)=>`<g><title>${esc(dateLabel(d.date))}: ${esc(describe(d))}</title>${bars(d,i)}<text x="${xs(i)}" y="${d.count===null?127:y(d.count)-5}" text-anchor="middle" class="chart-number">${d.count??'—'}</text><text x="${xs(i)}" y="153" text-anchor="middle" class="chart-axis">${dayKey(d.date).slice(8,10)}/${dayKey(d.date).slice(5,7)}</text></g>`).join('')}
     ${stats.velocity7===null?'':`<line x1="28" x2="344" y1="${y(stats.velocity7)}" y2="${y(stats.velocity7)}" class="chart-average"/>`}</svg>
-    <div class="chart-legend"><span><i class="chart-key"></i> Etapas realizadas</span><span><i class="chart-key avg"></i> Promedio: ${fmtDec(stats.velocity7)} e/d</span></div><p class="muted small">Ayer y los seis días anteriores. — = cobertura no confirmada.</p></div>`;
+    <div class="chart-legend"><span><i class="chart-key zipper"></i> Zipper</span><span><i class="chart-key simulfrac"></i> Simulfrac</span>${hasUnknown?'<span><i class="chart-key unknown"></i> Sin modalidad</span>':''}<span><i class="chart-key avg"></i> Promedio: ${fmtDec(stats.velocity7)} e/d</span></div><p class="muted small">Total físico por día. Ayer y los seis días anteriores. — = cobertura no confirmada.${hasUnknown?' Gris: etapas realizadas sin modalidad válida.':''}</p></div>`;
 }
 function compactWellList(stats){
   if(!stats.allWells.length)return '<p class="muted small">No hay pozos configurados.</p>';
@@ -350,6 +370,8 @@ function renderKpi(){
   if(warnings.length)html+=alertBanner('<strong>Control de calidad de datos:</strong> '+esc(warnings.slice(0,5).join(' · '))+(warnings.length>5?' · '+(warnings.length-5)+' más; ver cálculo.':'')+'. '+(stats.invalid?'Los conteos son provisionales; velocidad y proyecciones bloqueadas hasta corregir las inconsistencias.':'Duplicados idénticos descontados.'));
   const stale=selected.filter(y=>y.hasData&&(!Number.isFinite(Date.parse(y.lastUpdate||''))||Date.now()-Date.parse(y.lastUpdate)>6*3600000));
   if(stale.length||state.lastError)html+=alertBanner('Datos posiblemente desactualizados: '+esc(stale.map(y=>y.nombre).join(', ')||state.lastError)+'. Umbral orientativo: 6 h desde la publicación; verificar con Sala.');
+  const missingModes=stats.events.filter(e=>e.mode==='unknown').length;
+  if(missingModes)html+=alertBanner(`${fmtN(missingModes)} etapas realizadas sin modalidad informada o consistente. Se incluyen en los totales físicos y equivalentes; no se atribuyen a Zipper ni Simulfrac.`,'info');
   html+=renderMetricGrid(stats);
   const ordered=components.slice();
   // Si el KPI requerido es visible, el selector de fecha sigue disponible aunque se oculte su panel.
@@ -361,7 +383,7 @@ function renderKpi(){
     if(id==='simulation')html+=`<section class="section scenario-grid">${stats.active.map(y=>simulationPanel(y,kpiStats([y],stats.now))).join('')||'<article class="panel muted">Simulador: sin etapas programadas.</article>'}</section>`;
     if(id==='sensitivity')html+=`<section class="section scenario-grid">${stats.active.map(y=>simulationPanel(y,kpiStats([y],stats.now),false,true)).join('')}</section>`;
   }
-  html+=`<p class="kpi-description">Días completos: 00:00–24:00 hora argentina. Los días sin fractura cuentan como cero dentro del período cubierto; antes del primer registro o después del último día confirmado de publicación se indica —. La última publicación no certifica que el reporte esté completo. La velocidad se divide por 7; el día actual se excluye. Las proyecciones usan la fecha actual y el ritmo de 7 días. En ambos yacimientos, el fin estimado corresponde al último frente en terminar. Los escenarios se guardan solo en este navegador, por yacimiento. La configuración del escenario no se incluye al copiar el enlace.</p>`;
+  html+=`<p class="kpi-description">Días completos: 00:00–24:00 hora argentina. Los días sin fractura cuentan como cero dentro del período cubierto; antes del primer registro o después del último día confirmado de publicación se indica —. La última publicación no certifica que el reporte esté completo. La velocidad se divide por 7; el día actual se excluye. Equivalentes = etapas físicas × 0,8 (factor de diseño, independiente de la modalidad). Velocidad y proyecciones permanecen en etapas físicas. Las proyecciones usan la fecha actual y el ritmo de 7 días. En ambos yacimientos, el fin estimado corresponde al último frente en terminar. Los escenarios se guardan solo en este navegador, por yacimiento. La configuración del escenario no se incluye al copiar el enlace.</p>`;
   return html;
 }
 function updateStatus(){
@@ -667,20 +689,19 @@ async function readSequence(id){
   const res=await fetch(`./${seqFile(id)}?ts=${Date.now()}`,{cache:'no-store',signal:AbortSignal.timeout(12000)});if(!res.ok)throw Error('HTTP '+res.status);
   const obj=normalizeSequence(await res.json(),id);return {...obj,readAt:Date.now(),error:null};
 }
-function seqEligibility(y,entry,now=argentinaWall()){
+function seqEligibility(y,entry){
   if(!entry)return {ok:false,reason:'Sin secuencia publicada',label:'SIN DATOS'};
   if(entry.error||Date.now()-entry.readAt>75000)return {ok:false,reason:'No se pudo confirmar la lectura de la secuencia',label:'SIN CONFIRMACIÓN'};
   if(state.dataMode!=='web'||state.lastError||!state.lastRead||Date.now()-state.lastRead.getTime()>75000)return {ok:false,reason:'Estado de pozos sin conexión o con error de lectura',label:'SIN CONFIRMACIÓN'};
   if(entry.status!=='VIGENTE')return {ok:false,reason:'Aguardar nueva publicación de Ingeniería',label:entry.status};
-  const c=entry.c, valid=dayFromExcel(c.ValidadoEn), expiry=dayFromExcel(c.ValidoHasta);
-  if(!valid||!expiry||valid>now||expiry<=now||expiry<=valid||!String(c.PAD||'').trim()||!String(c.Revision||'').trim()||!String(c.ValidadoPor||'').trim())return {ok:false,reason:'Validación incompleta, futura o vencida',label:'DESACTUALIZADA'};
+  // Los campos de revisión, responsable y fechas son informativos. Ingeniería define Estado.
   if(!y?.hasData||!entry.rows.length)return {ok:false,reason:'Sin pozos o filas de secuencia',label:'SIN DATOS'};
   // El tablero original no tiene un campo PAD separado: coincidencia exacta del conjunto de pozos.
   const byName=new Map(y.wells.map(w=>[wellKey(w.name),w]));
   const keys=entry.names.filter(Boolean).map(wellKey);
   if(keys.length!==byName.size||keys.some(k=>!byName.has(k)))return {ok:false,reason:'Los pozos de la secuencia no coinciden con el PAD visualizado',label:'PAD NO COINCIDENTE'};
   for(const r of entry.rows)for(let i=0;i<6;i++)if(r.values[i]!==null&&r.values[i]>(byName.get(wellKey(entry.names[i]))?.plan||0))return {ok:false,reason:'Etapa fuera del programa de pozos: Sec '+r.sec,label:'REVISAR SECUENCIA'};
-  return {ok:true,reason:'Validada por Ingeniería',label:'VIGENTE'};
+  return {ok:true,reason:'Marcada vigente por Ingeniería',label:'VIGENTE'};
 }
 function sequenceContainer(y){return `<div class="sequence-container" data-seq-panel="${esc(y.id)}" ${seqState.show[y.id]?'':'hidden'}>${seqState.show[y.id]?sequencePanel(y):''}</div>`;}
 function sequenceRows(y,entry,rows,printing=false){
@@ -695,7 +716,7 @@ function sequencePanel(y){
   const entry=seqState.data[y.id], e=seqEligibility(y,entry), c=entry?.c||{};
   if(entry?.rows?.length&&!seqState.manualRange[y.id])seqState.ranges[y.id]=defaultRange(y,entry);
   const r=seqState.ranges[y.id]||{from:'',to:''}, range=rangeRows(y.id,entry);
-  return `<article class="panel seq-panel"><div class="section-head"><div><h3>Secuencia PAD ${esc(c.PAD||'')}</h3><p class="muted small">${esc(c.Revision?'Rev. '+c.Revision+' · ':'')}${esc(c.ValidadoPor||'')} · Validada: ${esc(dateLabel(dayFromExcel(c.ValidadoEn),true))} · Válida hasta: ${esc(dateLabel(dayFromExcel(c.ValidoHasta),true))}</p><p class="muted small">Última publicación: ${entry?.published?esc(dateLabel(argentinaWall(new Date(entry.published)),true)):'—'}${c.Comentario?' · '+esc(c.Comentario):''}</p></div><span class="seq-status ${e.ok?'seq-ok':'seq-blocked'}">${esc(e.label)}</span></div>${e.ok?'':alertBanner('<strong>No utilizar como referencia operativa.</strong> '+esc(e.reason))}${entry?.rows?.length?`<div class="seq-range"><label>Desde Sec. <input type="number" min="1" max="${entry.rows.at(-1).sec}" data-seq-range="from" data-yard-id="${esc(y.id)}" value="${esc(r.from)}"></label><label>Hasta Sec. <input type="number" min="1" max="${entry.rows.at(-1).sec}" data-seq-range="to" data-yard-id="${esc(y.id)}" value="${esc(r.to)}"></label><button type="button" class="btn subtle" data-seq-next="${esc(y.id)}">Ir a próxima</button><button type="button" class="btn primary" data-seq-print="${esc(y.id)}" ${e.ok&&range?'':'disabled'}>Imprimir rango</button><span class="muted small" data-seq-range-label="${esc(y.id)}">${range?range.length+' filas':'Rango no válido'}</span></div><div class="seq-preview ${e.ok?'':'seq-invalid'}" data-seq-preview="${esc(y.id)}">${range?sequenceRows(y,entry,range):'<p class="muted small">Elegí un rango válido.</p>'}${e.ok?'':'<div class="seq-watermark">NO VIGENTE</div>'}</div>`:'<p class="muted small">No hay secuencia disponible. Ingeniería debe publicarla desde Teams.</p>'}</article>`;
+  return `<article class="panel seq-panel"><div class="section-head"><div><h3>Secuencia PAD${c.PAD?' '+esc(c.PAD):''}</h3><p class="muted small">${esc([c.Revision?'Rev. '+c.Revision:'',c.ValidadoPor||'',c.ValidadoEn?'Validada: '+stageDateLabel(c.ValidadoEn,true):''].filter(Boolean).join(' · '))}</p><p class="muted small">Última publicación: ${entry?.published?esc(dateLabel(argentinaWall(new Date(entry.published)),true)):'—'}${c.Comentario?' · '+esc(c.Comentario):''}</p></div><span class="seq-status ${e.ok?'seq-ok':'seq-blocked'}">${esc(e.label)}</span></div>${e.ok?'':alertBanner('<strong>No utilizar como referencia operativa.</strong> '+esc(e.reason))}${entry?.rows?.length?`<div class="seq-range"><label>Desde Sec. <input type="number" min="1" max="${entry.rows.at(-1).sec}" data-seq-range="from" data-yard-id="${esc(y.id)}" value="${esc(r.from)}"></label><label>Hasta Sec. <input type="number" min="1" max="${entry.rows.at(-1).sec}" data-seq-range="to" data-yard-id="${esc(y.id)}" value="${esc(r.to)}"></label><button type="button" class="btn subtle" data-seq-next="${esc(y.id)}">Ir a próxima</button><button type="button" class="btn primary" data-seq-print="${esc(y.id)}" ${e.ok&&range?'':'disabled'}>Imprimir rango</button><span class="muted small" data-seq-range-label="${esc(y.id)}">${range?range.length+' filas':'Rango no válido'}</span></div><div class="seq-preview ${e.ok?'':'seq-invalid'}" data-seq-preview="${esc(y.id)}">${range?sequenceRows(y,entry,range):'<p class="muted small">Elegí un rango válido.</p>'}${e.ok?'':'<div class="seq-watermark">NO VIGENTE</div>'}</div>`:'<p class="muted small">No hay secuencia disponible. Ingeniería debe publicarla desde Teams.</p>'}</article>`;
 }
 function updatePrintButton(id){const y=state.model.find(x=>x.id===id),entry=seqState.data[id],rows=rangeRows(id,entry),e=seqEligibility(y,entry);const btn=document.querySelector(`[data-seq-print="${id}"]`);if(btn)btn.disabled=!e.ok||!rows||seqState.printing;const label=document.querySelector(`[data-seq-range-label="${id}"]`);if(label)label.textContent=rows?rows.length+' filas':'Rango no válido';const preview=document.querySelector(`[data-seq-preview="${id}"]`);if(preview)preview.innerHTML=(rows?sequenceRows(y,entry,rows):'<p class="muted small">Elegí un rango válido.</p>')+(e.ok?'':'<div class="seq-watermark">NO VIGENTE</div>');}
 function updateSequencePanels(){if(state.view!=='pozos')return;for(const node of document.querySelectorAll('[data-seq-panel]')){const id=node.dataset.seqPanel,y=state.model.find(x=>x.id===id);if(!y)continue;node.hidden=!seqState.show[id];if(!node.hidden)node.innerHTML=sequencePanel(y);}}
@@ -708,7 +729,7 @@ async function printSequence(id){
     const current=await readSequence(id);seqState.data[id]=current;
     if(current.signature!==old.signature)throw Error('La secuencia cambió. Revisá la nueva revisión antes de imprimir.');
     const eligibility=seqEligibility(y,current),rows=rangeRows(id,current);if(!eligibility.ok||!rows)throw Error(eligibility.reason||'Rango inválido');
-    const c=current.c, area=document.createElement('section');area.id='seq-print-area';area.innerHTML=`<h1>Secuencia de fractura · ${esc(y.nombre)} · PAD ${esc(c.PAD)}</h1><p>Rev. ${esc(c.Revision)} | Vigente al imprimir | Validado: ${esc(dateLabel(dayFromExcel(c.ValidadoEn),true))} | Válida hasta: ${esc(dateLabel(dayFromExcel(c.ValidoHasta),true))} | ${esc(c.ValidadoPor)}</p><p>Impresión: ${esc(dateLabel(argentinaWall(),true))} · Sec ${rows[0].sec} a ${rows.at(-1).sec}. Verificar vigencia en SALA / OPS antes de utilizar.</p>${sequenceRows(y,current,rows,true)}`;
+    const c=current.c, area=document.createElement('section');area.id='seq-print-area';area.innerHTML=`<h1>Secuencia de fractura · ${esc(y.nombre)}${c.PAD?' · PAD '+esc(c.PAD):''}</h1><p>${esc([c.Revision?'Rev. '+c.Revision:'','Vigente al consultar antes de imprimir',c.ValidadoEn?'Validado: '+stageDateLabel(c.ValidadoEn,true):'',c.ValidadoPor||''].filter(Boolean).join(' | '))}</p><p>Impresión: ${esc(dateLabel(argentinaWall(),true))} · Sec ${rows[0].sec} a ${rows.at(-1).sec}. Verificar vigencia en SALA / OPS antes de utilizar.</p>${sequenceRows(y,current,rows,true)}`;
     document.getElementById('seq-print-area')?.remove();document.body.append(area);document.body.classList.add('seq-printing');
     try{window.print();}finally{document.body.classList.remove('seq-printing');area.remove();}
   }catch(err){if(!seqState.data[id]?.readAt||seqState.data[id]===old)seqState.data[id]={...old,error:String(err.message||err)};showToast('Impresión bloqueada: '+err.message);}finally{seqState.printing=false;updateSequencePanels();}
@@ -716,8 +737,8 @@ async function printSequence(id){
 function openVelocityAudit(){
   const yards=selectedYards(), stats=kpiStats(yards);document.getElementById('velocityAudit')?.remove();const dlg=document.createElement('dialog');dlg.id='velocityAudit';dlg.className='settings-dialog';
   const events=stats.events;
-  const rows=stats.weekly.map(d=>{const ev=events.filter(e=>dayKey(e.date)===dayKey(d.date));return `<tr><td>${esc(dateLabel(d.date))}</td><td>${d.count===null?'Sin datos':d.count}</td><td>${esc(ev.map(e=>e.well+' E'+e.stage).join(', ')||'—')}</td></tr>`;}).join('');
+  const rows=stats.weekly.map(d=>{const ev=events.filter(e=>dayKey(e.date)===dayKey(d.date));return `<tr><td>${esc(dateLabel(d.date))}</td><td>${d.count===null?'Sin datos':d.count}</td><td>${d.count===null?'—':`${d.zipper} / ${d.simulfrac} / ${d.unknown}`}</td><td>${esc(ev.map(e=>e.well+' E'+e.stage+' · '+modeLabel(e.mode)).join(', ')||'—')}</td></tr>`;}).join('');
   const issues=yards.flatMap(y=>(y.issues||[]).map(i=>y.nombre+': '+i.text));
-  dlg.innerHTML=`<div class="dialog-head"><div><p class="eyebrow">TRAZABILIDAD DE KPI</p><h2>Velocidad últimos 7 días</h2></div><button class="icon-button" type="button" aria-label="Cerrar">×</button></div><div class="dialog-body"><p>Ventana: ${esc(dateLabel(stats.weekly[0].date))} a ${esc(dateLabel(stats.weekly[6].date))} · hora argentina · hoy excluido.</p><p><strong>Total: ${stats.weekly.every(d=>d.count!==null)?stats.weekly.reduce((a,d)=>a+d.count,0):'No confirmado'} etapas · divisor: 7 · resultado: ${fmtDec(stats.velocity7)} e/d</strong></p><table class="audit-table"><thead><tr><th>Día</th><th>Etapas</th><th>Detalle pozo / etapa</th></tr></thead><tbody>${rows}</tbody></table><p class="muted small">La publicación del JSON no certifica el cierre diario; cotejar con registros oficiales. Los días sin datos confirmados no se tratan como cero. Fechas inválidas/futuras y duplicados contradictorios bloquean la velocidad. Duplicados idénticos se cuentan una sola vez.</p>${issues.length?'<h3>Observaciones</h3>'+issues.map(x=>'<p class="small">'+esc(x)+'</p>').join(''):''}</div>`;
+  dlg.innerHTML=`<div class="dialog-head"><div><p class="eyebrow">TRAZABILIDAD DE KPI</p><h2>Velocidad últimos 7 días</h2></div><button class="icon-button" type="button" aria-label="Cerrar">×</button></div><div class="dialog-body"><p>Ventana: ${esc(dateLabel(stats.weekly[0].date))} a ${esc(dateLabel(stats.weekly[6].date))} · hora argentina · hoy excluido.</p><p><strong>Total: ${stats.weekly.every(d=>d.count!==null)?stats.weekly.reduce((a,d)=>a+d.count,0):'No confirmado'} etapas · divisor: 7 · resultado: ${fmtDec(stats.velocity7)} e/d</strong></p><table class="audit-table"><thead><tr><th>Día</th><th>Etapas</th><th>Zipper / Simulfrac / Sin modalidad</th><th>Detalle pozo / etapa / modalidad</th></tr></thead><tbody>${rows}</tbody></table><p class="muted small">La publicación del JSON no certifica el cierre diario; cotejar con registros oficiales. Los días sin datos confirmados no se tratan como cero. Fechas inválidas/futuras y duplicados contradictorios bloquean la velocidad. Duplicados idénticos se cuentan una sola vez.</p>${issues.length?'<h3>Observaciones</h3>'+issues.map(x=>'<p class="small">'+esc(x)+'</p>').join(''):''}</div>`;
   dlg.querySelector('button').onclick=()=>dlg.close();dlg.addEventListener('close',()=>dlg.remove(),{once:true});document.body.append(dlg);dlg.showModal();
 }
