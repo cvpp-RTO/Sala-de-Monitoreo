@@ -1,4 +1,4 @@
-/* Sala / OPS v6.3.1, base operativa v6.1. HTML/CSS/JS nativo, sin frameworks ni dependencias CDN.
+/* Sala / OPS v6.3.2, base operativa v6.1. HTML/CSS/JS nativo, sin frameworks ni dependencias CDN.
  * En web, lee cada 30 segundos data-la-calera.json y data-bajo-del-choique.json.
  * Contrato: cada archivo tiene {id, lastUpdate, items:[...]}.
  * Cada items[] contiene formato compatible con la salida original del Excel:
@@ -91,7 +91,36 @@ function stageDateLabel(value, includeTime=false){
   return value===null||value===undefined||value===''?'—':String(value).trim();
 }
 // Equivalencia del diseño de etapa, independiente de la modalidad de ejecución.
-const STAGE_EQ_FACTOR=0.8;
+// Configuración de Ingeniería: enviada con la fila de identificación del mismo snapshot.
+// Sin una configuración única y coincidente con los pozos activos, no hay equivalentes.
+function designConfig(y,wells){
+  const rows=y.items?.[0]?.DisenoPAD;
+  if(!Array.isArray(rows)||rows.length!==1)return {ok:false,reason:'configuración ausente o duplicada'};
+  const c=rows[0];
+  if(!c||typeof c!=='object'||Array.isArray(c)||String(c.Yacimiento??'').trim()!==y.id||!String(c.PAD??'').trim())return {ok:false,reason:'identificación de PAD incompleta'};
+  const design=String(c.Diseno??'').trim().toLowerCase();
+  const raw=String(c.Factor??'').trim();
+  const factor=/^\d+(?:[.,]\d+)?$/.test(raw)?Number(raw.replace(',','.')):NaN;
+  if(!Number.isFinite(factor)||!((design==='convencional'&&factor===1)||(design==='simulfrac'&&factor>0&&factor<1)))return {ok:false,reason:'diseño o factor inválido'};
+  const names=Array.from({length:6},(_,i)=>wellKey(c['Pozo'+(i+1)]));
+  const actual=Array.from({length:6},(_,i)=>wellKey(wells.find(w=>w.id==='w'+(i+1))?.name));
+  if(!actual.some(Boolean)||new Set(names.filter(Boolean)).size!==names.filter(Boolean).length||names.some((n,i)=>n!==actual[i]))return {ok:false,reason:'los pozos no coinciden con el PAD activo'};
+  return {ok:true,pad:String(c.PAD).trim(),design,factor};
+}
+function equivalentStats(active,stats,now){
+  const missing=active.filter(y=>!y.designConfig?.ok);
+  const show=active.length>0&&!missing.length&&active.some(y=>y.designConfig.factor!==1);
+  const values={};
+  if(show){
+    for(const key of EQUIV_METRICS){
+      values[key]=Number.isFinite(stats[key])?active.reduce((acc,y)=>{
+        const count=key==='planned'?y.wells.reduce((a,w)=>a+w.plan,0):key==='done'?y.events.length:key==='pending'?y.wells.reduce((a,w)=>a+w.pending,0):y.events.filter(e=>dayKey(e.date)===dayKey(addDays(now,key==='today'?0:-1))).length;
+        return acc+count*y.designConfig.factor;
+      },0):null;
+    }
+  }
+  return {show,values,missing};
+}
 const EQUIV_METRICS=new Set(['planned','done','pending','yesterday','today']);
 function normalizeMode(v){const t=String(v??'').trim().toLowerCase();return t==='zipper'?'zipper':t==='simulfrac'?'simulfrac':'unknown';}
 function modeLabel(v){return v==='zipper'?'Zipper':v==='simulfrac'?'Simulfrac':'Sin modalidad';}
@@ -140,7 +169,7 @@ function parseYard(y){
   }
   const events=wells.flatMap(w=>w.stages.filter(s=>s.completed).map(s=>({date:s.fracDate,well:w.name,stage:s.number,mode:s.mode})));
   const ref=dayFromExcel(y.fechaReferencia)||events.map(x=>x.date).sort((a,b)=>b-a)[0]||null;
-  return {...y,wells,events,issues,reference:ref,hasData:wells.length>0};
+  return {...y,wells,events,issues,reference:ref,hasData:wells.length>0,designConfig:designConfig(y,wells)};
 }
 function validYards(){return state.model.filter(x=>x.hasData)}
 function selectedYards(){return state.yard==='todos'?state.model:state.model.filter(y=>y.id===state.yard)}
@@ -192,8 +221,9 @@ function kpiStats(yards, now=argentinaWall()){
   // Dos frentes pueden trabajar en paralelo: el último en terminar define el plazo conjunto.
   if(active.length>1){const individual=active.map(y=>kpiStats([y],now).days);days=individual.every(n=>n!==null)?Math.max(...individual):null;}
   const forecast=days===0?s.lastFrac:days!==null?addDays(now,days):null;
-  return {...s,now,weekly,velocity7:rate,today:count(today,false),yesterday:weekly[6].count,days,forecast,
+  const result={...s,now,weekly,velocity7:rate,today:count(today,false),yesterday:weekly[6].count,days,forecast,
     active,invalid,partial:active.length<yards.length};
+  return {...result,equivalents:equivalentStats(active,result,now)};
 }
 function validTarget(value){return typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value+'T00:00:00Z'))&&dayKey(new Date(value+'T00:00:00Z'))===value}
 function getTarget(y){const t=state.targets[y.id];return validTarget(t)?t:'';}
@@ -220,7 +250,7 @@ function metricValue(id,s){
 }
 function metricCard(item, stats){
   const value=metricValue(item.id,stats);
-  const equivalent=EQUIV_METRICS.has(item.id)?`<div class="metric-equivalent"><span>Equivalentes</span><strong>${fmtDec(stats.planned&&Number.isFinite(stats[item.id])?stats[item.id]*STAGE_EQ_FACTOR:null)}</strong></div>`:'';
+  const equivalent=EQUIV_METRICS.has(item.id)&&stats.equivalents?.show?`<div class="metric-equivalent"><span>Equivalentes</span><strong>${fmtDec(stats.equivalents.values[item.id])}</strong></div>`:'';
   return `<article class="metric-card ${item.id==='progress'?'progress-card':''}" data-metric-id="${item.id}" title="${esc(item.hint)}">
     <div class="metric-top"><span>${esc(item.label)}</span><span class="metric-glyph">${item.glyph}</span></div>
     <div class="metric-value${['forecast','required'].includes(item.id)?' date':''}">${esc(value)}</div>
@@ -370,8 +400,9 @@ function renderKpi(){
   if(warnings.length)html+=alertBanner('<strong>Control de calidad de datos:</strong> '+esc(warnings.slice(0,5).join(' · '))+(warnings.length>5?' · '+(warnings.length-5)+' más; ver cálculo.':'')+'. '+(stats.invalid?'Los conteos son provisionales; velocidad y proyecciones bloqueadas hasta corregir las inconsistencias.':'Duplicados idénticos descontados.'));
   const stale=selected.filter(y=>y.hasData&&(!Number.isFinite(Date.parse(y.lastUpdate||''))||Date.now()-Date.parse(y.lastUpdate)>6*3600000));
   if(stale.length||state.lastError)html+=alertBanner('Datos posiblemente desactualizados: '+esc(stale.map(y=>y.nombre).join(', ')||state.lastError)+'. Umbral orientativo: 6 h desde la publicación; verificar con Sala.');
+  if(stats.equivalents.missing.length)html+=alertBanner('Equivalentes no disponibles: '+esc(stats.equivalents.missing.map(y=>y.nombre+' ('+(y.designConfig?.reason||'sin configuración')+')').join(' · '))+'. Verificar configuración de Ingeniería en Excel. Los indicadores físicos se mantienen.','info');
   const missingModes=stats.events.filter(e=>e.mode==='unknown').length;
-  if(missingModes)html+=alertBanner(`${fmtN(missingModes)} etapas realizadas sin modalidad informada o consistente. Se incluyen en los totales físicos y equivalentes; no se atribuyen a Zipper ni Simulfrac.`,'info');
+  if(missingModes)html+=alertBanner(`${fmtN(missingModes)} etapas realizadas sin modalidad informada o consistente. Se incluyen en los totales físicos y, cuando corresponde, en equivalentes; no se atribuyen a Zipper ni Simulfrac.`,'info');
   html+=renderMetricGrid(stats);
   const ordered=components.slice();
   // Si el KPI requerido es visible, el selector de fecha sigue disponible aunque se oculte su panel.
@@ -383,7 +414,7 @@ function renderKpi(){
     if(id==='simulation')html+=`<section class="section scenario-grid">${stats.active.map(y=>simulationPanel(y,kpiStats([y],stats.now))).join('')||'<article class="panel muted">Simulador: sin etapas programadas.</article>'}</section>`;
     if(id==='sensitivity')html+=`<section class="section scenario-grid">${stats.active.map(y=>simulationPanel(y,kpiStats([y],stats.now),false,true)).join('')}</section>`;
   }
-  html+=`<p class="kpi-description">Días completos: 00:00–24:00 hora argentina. Los días sin fractura cuentan como cero dentro del período cubierto; antes del primer registro o después del último día confirmado de publicación se indica —. La última publicación no certifica que el reporte esté completo. La velocidad se divide por 7; el día actual se excluye. Equivalentes = etapas físicas × 0,8 (factor de diseño, independiente de la modalidad). Velocidad y proyecciones permanecen en etapas físicas. Las proyecciones usan la fecha actual y el ritmo de 7 días. En ambos yacimientos, el fin estimado corresponde al último frente en terminar. Los escenarios se guardan solo en este navegador, por yacimiento. La configuración del escenario no se incluye al copiar el enlace.</p>`;
+  html+=`<p class="kpi-description">Días completos: 00:00–24:00 hora argentina. Los días sin fractura cuentan como cero dentro del período cubierto; antes del primer registro o después del último día confirmado de publicación se indica —. La última publicación no certifica que el reporte esté completo. La velocidad se divide por 7; el día actual se excluye. ${stats.equivalents.show?'Equivalentes = suma de etapas físicas de cada PAD × su factor de diseño configurado por Ingeniería, independiente de la modalidad. ':''} Velocidad y proyecciones permanecen en etapas físicas. Las proyecciones usan la fecha actual y el ritmo de 7 días. En ambos yacimientos, el fin estimado corresponde al último frente en terminar. Los escenarios se guardan solo en este navegador, por yacimiento. La configuración del escenario no se incluye al copiar el enlace.</p>`;
   return html;
 }
 function updateStatus(){
