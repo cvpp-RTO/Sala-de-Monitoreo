@@ -1,5 +1,5 @@
-/* Sala / OPS v6.3.2, base operativa v6.1. HTML/CSS/JS nativo, sin frameworks ni dependencias CDN.
- * En web, lee cada 30 segundos data-la-calera.json y data-bajo-del-choique.json.
+/* Sala / OPS v6.3.3.1, base operativa v6.1. HTML/CSS/JS nativo, sin frameworks ni dependencias CDN.
+ * En web, lee cada 10 segundos data-frente-1.json y data-frente-2.json.
  * Contrato: cada archivo tiene {id, lastUpdate, items:[...]}.
  * Cada items[] contiene formato compatible con la salida original del Excel:
  * Fila, SecuenciaPozoN, TPNPozoN y FechaFracPozoN.
@@ -15,10 +15,9 @@ const KPI_CATALOG = [
   {id:'velocity7',label:'Velocidad últimos 7 días',unit:'etapas/día · 7 días completos',glyph:'↗',hint:'Etapas de ayer y seis días anteriores / 7, incluidos ceros en períodos con cobertura'},
   {id:'remainingDays',label:'Días restantes estimados',unit:'días · ritmo 7 d',glyph:'◷',hint:'Pendientes / velocidad últimos siete días completos'},
   {id:'forecast',label:'Fecha estimada de finalización',unit:'al ritmo de los últimos 7 días',glyph:'◈',hint:'Fecha y hora actual + días restantes estimados'},
-  {id:'required',label:'Velocidad requerida',unit:'etapas/día · escenario local',glyph:'↗',hint:'Pendientes / días disponibles hasta el final de la fecha objetivo'}
 ];
-const DEFAULT_KPI = ['planned','done','pending','progress','yesterday','today','velocity7','remainingDays','forecast','required'];
-const DEFAULT_MOBILE_KPI = ['progress','planned','done','pending','yesterday','today','velocity7','remainingDays','forecast','required'];
+const DEFAULT_KPI = ['planned','done','pending','yesterday','today','velocity7','progress','remainingDays','forecast'];
+const DEFAULT_MOBILE_KPI = ['progress','planned','done','pending','yesterday','today','velocity7','remainingDays','forecast'];
 const COMPONENTS=[{id:'weekly',label:'Gráfico de etapas · 7 días'},{id:'wells',label:'Avance individual por pozo'},{id:'simulation',label:'Simulador de finalización'},{id:'sensitivity',label:'Tabla de sensibilidad de fechas'}];
 const DEFAULT_COMPONENTS=['weekly','wells','simulation','sensitivity'];
 const DEFAULT_MOBILE_COMPONENTS=['weekly','simulation','sensitivity'];
@@ -34,21 +33,22 @@ const storage = {
   get(key, fallback){try{const s=localStorage.getItem(key);return s===null?fallback:JSON.parse(s)}catch{return fallback}},
   set(key,val){try{localStorage.setItem(key,JSON.stringify(val))}catch{}}
 };
+function frontParam(p){const v=p.get('frente')||p.get('yacimiento')||'todos';return ({'la-calera':'frente-1','bajo-del-choique':'frente-2'})[v]||v;}
 const params=new URLSearchParams(location.search);
 const requestedMetrics=(params.get('metricas')||'').split(',').filter(k=>KPI_CATALOG.some(m=>m.id===k));
 const state={
   raw:null, model:[], view:['pozos','kpi','movil'].includes(params.get('vista'))?params.get('vista'):(params.get('modo')==='gerencial'?'movil':'pozos'),
-  yard:params.get('yacimiento')||'todos',
+  yard:frontParam(params),
   sidebarCollapsed:storage.get('sala_sidebar_collapsed_v3',false),
   metrics:normalizeMetrics(storage.get('sala_metrics_desktop_v61',DEFAULT_KPI),DEFAULT_KPI),
   mobileMetrics:normalizeMetrics(storage.get('sala_metrics_mobile_v61',DEFAULT_MOBILE_KPI),DEFAULT_MOBILE_KPI),
   components:normalizeComponents(storage.get('sala_components_desktop_v61',DEFAULT_COMPONENTS),DEFAULT_COMPONENTS),
   mobileComponents:normalizeComponents(storage.get('sala_components_mobile_v61',DEFAULT_MOBILE_COMPONENTS),DEFAULT_MOBILE_COMPONENTS),
-  targets:storage.get('sala_targets_v61',{})||{},
+  targets:storage.get('sala_targets_v61',{})||{}, kpiSection:'avance', pumpingDate:'',
   hidden:storage.get('sala_wells_hidden_v1',{}),
   autoScroll:storage.get('sala_scroll_v1',true),
   light:storage.get('sala_light_v1',false),
-  lastRead:null,lastError:null,lastSignature:'',refreshSeconds:30, dataMode:'', manualUpload:false
+  lastRead:null,lastError:null,lastSignature:'',refreshSeconds:10, dataMode:'', manualUpload:false
 };
 
 if(requestedMetrics.length && state.view!=='pozos') {if(state.view==='movil')state.mobileMetrics=requestedMetrics;else state.metrics=requestedMetrics;}
@@ -97,7 +97,7 @@ function designConfig(y,wells){
   const rows=y.items?.[0]?.DisenoPAD;
   if(!Array.isArray(rows)||rows.length!==1)return {ok:false,reason:'configuración ausente o duplicada'};
   const c=rows[0];
-  if(!c||typeof c!=='object'||Array.isArray(c)||String(c.Yacimiento??'').trim()!==y.id||!String(c.PAD??'').trim())return {ok:false,reason:'identificación de PAD incompleta'};
+  if(!c||typeof c!=='object'||Array.isArray(c)||String(c.Frente??'').trim()!==y.id||String(c.EstadoOperativo??'').trim().toLowerCase()!=='activo'||!String(c.Yacimiento??'').trim()||!String(c.PAD??'').trim())return {ok:false,reason:'identificación de PAD incompleta'};
   const design=String(c.Diseno??'').trim().toLowerCase();
   const raw=String(c.Factor??'').trim();
   const factor=/^\d+(?:[.,]\d+)?$/.test(raw)?Number(raw.replace(',','.')):NaN;
@@ -114,19 +114,25 @@ function equivalentStats(active,stats,now){
   if(show){
     for(const key of EQUIV_METRICS){
       values[key]=Number.isFinite(stats[key])?active.reduce((acc,y)=>{
-        const count=key==='planned'?y.wells.reduce((a,w)=>a+w.plan,0):key==='done'?y.events.length:key==='pending'?y.wells.reduce((a,w)=>a+w.pending,0):y.events.filter(e=>dayKey(e.date)===dayKey(addDays(now,key==='today'?0:-1))).length;
+        const count=key==='velocity7'?y.events.filter(e=>dayKey(e.date)>=dayKey(addDays(now,-7))&&dayKey(e.date)<dayKey(now)).length/7:key==='planned'?y.wells.reduce((a,w)=>a+w.plan,0):key==='done'?y.events.length:key==='pending'?y.wells.reduce((a,w)=>a+w.pending,0):y.events.filter(e=>dayKey(e.date)===dayKey(addDays(now,key==='today'?0:-1))).length;
         return acc+count*y.designConfig.factor;
       },0):null;
     }
   }
   return {show,values,missing};
 }
-const EQUIV_METRICS=new Set(['planned','done','pending','yesterday','today']);
+const EQUIV_METRICS=new Set(['planned','done','pending','yesterday','today','velocity7']);
+const ENABLE_SEQUENCE=false; // postergada, motor conservado
+const ENABLE_BOMBEO=false;
 function normalizeMode(v){const t=String(v??'').trim().toLowerCase();return t==='zipper'?'zipper':t==='simulfrac'?'simulfrac':'unknown';}
 function modeLabel(v){return v==='zipper'?'Zipper':v==='simulfrac'?'Simulfrac':'Sin modalidad';}
 function parseYard(y){
   const items=Array.isArray(y.items)?y.items:[];
-  if(items.length<1)return {...y,wells:[],events:[],hasData:false};
+  const cfgRows=items[0]?.DisenoPAD;
+  const cfg=Array.isArray(cfgRows)&&cfgRows.length===1&&cfgRows[0]?.Frente===y.id?cfgRows[0]:null;
+  const status=String(cfg?.EstadoOperativo??'').trim().toLowerCase();
+  const operation={status:status==='activo'?'active':status==='inactivo'?'inactive':'unknown',pad:String(cfg?.PAD??'').trim(),field:String(cfg?.Yacimiento??'').trim()};
+  if(operation.status==='inactive'||items.length<1)return {...y,operation,wells:[],events:[],issues:[],hasData:false,designConfig:{ok:false}};
   const info=items[0]||{};
   const indexes=Object.keys(info).flatMap(k=>{const m=k.match(/^SecuenciaPozo(\d+)$/);return m?[+m[1]]:[]}).sort((a,b)=>a-b);
   const wells=[], issues=[]; const now=argentinaWall(); const seenWells=new Set();
@@ -169,7 +175,7 @@ function parseYard(y){
   }
   const events=wells.flatMap(w=>w.stages.filter(s=>s.completed).map(s=>({date:s.fracDate,well:w.name,stage:s.number,mode:s.mode})));
   const ref=dayFromExcel(y.fechaReferencia)||events.map(x=>x.date).sort((a,b)=>b-a)[0]||null;
-  return {...y,wells,events,issues,reference:ref,hasData:wells.length>0,designConfig:designConfig(y,wells)};
+  return {...y,operation,wells,events,issues,reference:ref,hasData:wells.length>0,designConfig:designConfig(y,wells)};
 }
 function validYards(){return state.model.filter(x=>x.hasData)}
 function selectedYards(){return state.yard==='todos'?state.model:state.model.filter(y=>y.id===state.yard)}
@@ -222,11 +228,12 @@ function kpiStats(yards, now=argentinaWall()){
   if(active.length>1){const individual=active.map(y=>kpiStats([y],now).days);days=individual.every(n=>n!==null)?Math.max(...individual):null;}
   const forecast=days===0?s.lastFrac:days!==null?addDays(now,days):null;
   const result={...s,now,weekly,velocity7:rate,today:count(today,false),yesterday:weekly[6].count,days,forecast,
-    active,invalid,partial:active.length<yards.length};
+    active,invalid,partial:yards.some(y=>y.operation?.status!=='inactive'&&(!y.hasData||y.readError||y.operation?.status==='unknown'))};
   return {...result,equivalents:equivalentStats(active,result,now)};
 }
 function validTarget(value){return typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value+'T00:00:00Z'))&&dayKey(new Date(value+'T00:00:00Z'))===value}
-function getTarget(y){const t=state.targets[y.id];return validTarget(t)?t:'';}
+function targetKey(y){return JSON.stringify([y.id,y.operation?.field,y.operation?.pad,...y.wells.map(w=>wellKey(w.name))]);}
+function getTarget(y){const t=state.targets[targetKey(y)];return validTarget(t)?t:'';}
 function scenario(s,target){
   const available=validTarget(target)?(new Date(target+'T00:00:00Z').getTime()+DAY_MS-s.now.getTime())/DAY_MS:null;
   return {available,required:!s.invalid&&s.planned&&available>0?s.pending/available:null};
@@ -250,7 +257,7 @@ function metricValue(id,s){
 }
 function metricCard(item, stats){
   const value=metricValue(item.id,stats);
-  const equivalent=EQUIV_METRICS.has(item.id)&&stats.equivalents?.show?`<div class="metric-equivalent"><span>Equivalentes</span><strong>${fmtDec(stats.equivalents.values[item.id])}</strong></div>`:'';
+  const equivalent=EQUIV_METRICS.has(item.id)&&stats.equivalents?.show?`<div class="metric-equivalent"><span>${item.id==='velocity7'?'Equivalentes/día':'Equivalentes'}</span><strong>${item.id==='velocity7'?fmt2(stats.equivalents.values[item.id]):fmtDec(stats.equivalents.values[item.id])}</strong></div>`:'';
   return `<article class="metric-card ${item.id==='progress'?'progress-card':''}" data-metric-id="${item.id}" title="${esc(item.hint)}">
     <div class="metric-top"><span>${esc(item.label)}</span><span class="metric-glyph">${item.glyph}</span></div>
     <div class="metric-value${['forecast','required'].includes(item.id)?' date':''}">${esc(value)}</div>
@@ -265,8 +272,8 @@ function titleTop(eyebrow,title,subtitle,actions=''){
   return `<div class="page-top"><div><p class="eyebrow">${eyebrow}</p><h1 class="page-title">${title}</h1><p class="page-subtitle">${subtitle}</p></div>${actions?`<div class="page-actions">${actions}</div>`:''}</div>`;
 }
 function filterButtons(){
-  return `<div class="filter-group" role="group" aria-label="Filtrar yacimiento">
-    <button class="filter-chip ${state.yard==='todos'?'active':''}" data-yard="todos">Ambos yacimientos</button>
+  return `<div class="filter-group" role="group" aria-label="Filtrar frente">
+    <button class="filter-chip ${state.yard==='todos'?'active':''}" data-yard="todos">Todos los frentes</button>
     ${state.model.map(y=>`<button class="filter-chip ${state.yard===y.id?'active':''}" data-yard="${esc(y.id)}">${esc(y.nombre)}</button>`).join('')}
   </div>`;
 }
@@ -310,10 +317,10 @@ function renderGeneral(){
   const noActive=selectedYards().every(y=>!y.hasData);
   let html=titleTop('CENTRO DE OPERACIONES','Resumen de operaciones',`Visualización integrada. ${referenceText(stats)}.`,
     `<button class="btn subtle" data-nav="pozos">Ver estado de pozos</button><button class="btn primary" data-nav="kpi">Ver tablero KPI</button>`);
-  html+=`<div class="controls-row">${filterButtons()}<span class="pill-note">${state.dataMode==='web'?`Origen: JSON por yacimiento · consulta cada ${state.refreshSeconds} s`:'Origen: copia local · sin actualización automática'}</span></div>`;
-  if(noActive)html+=alertBanner('No hay datos cargados para el yacimiento seleccionado. Cargá la hoja de Excel y regenerá el archivo JSON.','info');
+  html+=`<div class="controls-row">${filterButtons()}<span class="pill-note">${state.dataMode==='web'?`Origen: JSON por frente · consulta cada ${state.refreshSeconds} s`:'Origen: copia local · sin actualización automática'}</span></div>`;
+  if(noActive)html+=alertBanner('No hay datos cargados para el frente seleccionado. Cargá la hoja de Excel y regenerá el archivo JSON.','info');
   html+=renderMetricGrid(stats,['wells','planned','done','progress']);
-  html+=`<section class="section"><div class="section-head"><h2>Estado por yacimiento</h2><p>Un archivo JSON · dos operaciones</p></div><div class="yard-grid">${state.model.map(yardCard).join('')}</div></section>`;
+  html+=`<section class="section"><div class="section-head"><h2>Estado por frente</h2><p>Un archivo JSON · dos operaciones</p></div><div class="yard-grid">${state.model.map(yardCard).join('')}</div></section>`;
   html+=`<section class="section two-col"><article class="panel"><h3>Etapas realizadas · Últimos 7 días del registro</h3><p class="muted small">Conteo por fecha de fractura, no en tiempo real</p>${dailyChart(stats)}</article><article class="panel"><h3>Avance por pozo</h3><p class="muted small">Realizadas / planificadas</p>${compactWellList(stats)}</article></section>`;
   return html;
 }
@@ -336,7 +343,7 @@ function columnCell(value,kind){
 }
 function stageTable(y){
   if(!y.hasData){
-    return `<div class="empty-state"><div class="empty-symbol">▥</div><h3>${esc(y.nombre)} todavía no tiene datos</h3><p>La aplicación ya contempla este yacimiento. Agregá al libro la hoja <code>${esc(y.hoja||'')}</code> con las mismas cabeceras que <code>LA_CALERA</code> y ejecutá el conversor.</p></div>`;
+    return `<div class="empty-state"><div class="empty-symbol">▥</div><h3>${esc(y.nombre)} · ${esc(frontStatus(y))}</h3><p>${y.operation?.status==='inactive'&&!y.readError?'Sin operación asignada; registros conservados en Excel.':'Verificar configuración y publicación del Excel.'}</p></div>`;
   }
   const hidden=state.hidden[y.id]||[];
   let wells=y.wells.filter(w=>!hidden.includes(w.name));
@@ -355,36 +362,40 @@ function stageTable(y){
     }).join('');
     rows.push(`<tr class="${num===dataMax?'last-filled':''}"><td class="stage-n">#${String(num).padStart(2,'0')}</td>${cells}</tr>`);
   }
-  return `<div class="table-shell"><div class="table-bar"><div><h3>${esc(y.nombre)} · Secuencia de etapas</h3><div class="table-meta">${wells.length} pozos visibles · ${fmtN(max)} etapas de rango</div></div><div class="well-toolbar"><label class="responsive-toggle"><input type="checkbox" data-seq-toggle="${esc(y.id)}" ${seqState.show[y.id]?'checked':''}> Mostrar secuencia</label><button class="btn" data-action="config">Configurar pozos</button></div></div><div class="table-scroll" data-table="${esc(y.id)}"><table class="stage-table fit-stage-table" style="--visible-wells:${wells.length}; --detail-cols:${wells.length*3};"><thead>${dateHeader}${subHeader}</thead><tbody>${rows.join('')}</tbody></table></div></div>
+  return `<div class="table-shell"><div class="table-bar"><div><h3>${esc(y.nombre)} · Secuencia de etapas</h3><div class="table-meta">${wells.length} pozos visibles · ${fmtN(max)} etapas de rango</div></div><div class="well-toolbar">${ENABLE_SEQUENCE?`<label class="responsive-toggle"><input type="checkbox" data-seq-toggle="${esc(y.id)}" ${seqState.show[y.id]?'checked':''}> Mostrar secuencia</label>`:''}<button class="btn" data-action="config">Configurar pozos</button></div></div><div class="table-scroll" data-table="${esc(y.id)}"><table class="stage-table fit-stage-table" style="--visible-wells:${wells.length}; --detail-cols:${wells.length*3};"><thead>${dateHeader}${subHeader}</thead><tbody>${rows.join('')}</tbody></table></div></div>
   <div class="legend-row"><span><i class="legend-dot" style="background:var(--success)"></i> Realizada: fecha de fractura válida</span><span><i class="legend-dot" style="background:var(--warn)"></i> Estado especial informado</span><span>TPN en metros, según Excel</span></div>`;
 }
+function frontStatus(y){return y.readError?'Error de actualización':y.operation?.status==='inactive'?'Sin operación':y.operation?.status==='unknown'?'Configuración no confirmada':y.hasData?'En operación':'Sin datos';}
+function frontLabel(y){const f=y.operation?.field,p=y.operation?.pad;return [f==='la-calera'?'La Calera':f==='bajo-del-choique'?'Bajo del Choique':f,p?'PAD '+p:'',frontStatus(y)].filter(Boolean).join(' · ');}
 function renderPozos(){
   const selected=selectedYards();
   let html=titleTop('SEGUIMIENTO DE FRACTURA','Estado de pozos','Detalle operativo por etapa. Lectura de datos JSON; no hay carga ni edición desde esta pantalla.',
     `<button class="btn subtle" data-action="config">Configurar columnas</button><button class="btn primary" data-nav="kpi">Ver KPI</button>`);
   html+=`<div class="controls-row">${filterButtons()}<span class="pill-note">En PC se ajustan todos los pozos a la ventana · usá ☰ para ganar ancho</span></div>`;
   for(const y of selected){
-    html+=`<section class="section"><div class="section-head"><h2>${esc(y.nombre)}</h2><p>${y.hasData?esc(y.wells.length+' pozos · '+referenceText(computeStats([y]))):'Datos pendientes'}</p></div>${stageTable(y)}`;
+    html+=`<section class="section"><div class="section-head"><h2>${esc(y.nombre)}</h2><p>${esc(frontLabel(y))}${y.hasData?' · '+esc(y.wells.length+' pozos · '+referenceText(computeStats([y]))):''}</p></div>${stageTable(y)}`;
     if(y.advertencias&&y.advertencias.length&&y.hasData){
       html+=alertBanner(`<strong>Revisión del Excel:</strong> ${y.advertencias.length} pozo(s) declaran más etapas que las filas disponibles. El tablero muestra las etapas faltantes como pendientes, sin inventar fechas.`);
     }
-    html+=sequenceContainer(y);
+    if(ENABLE_SEQUENCE)html+=sequenceContainer(y);
     html+='</section>';
   }
   return html;
 }
 function simulationPanel(y,stats,showSensitivity=false,onlyTable=false){
   const target=getTarget(y), {available,required}=scenario(stats,target), rate=stats.velocity7;
+  const eq=stats.equivalents.show, factor=y.designConfig?.factor;
+  const eqRate=v=>Number.isFinite(v)?fmt2(v*factor):'—';
   const comparable=required!==null&&rate!==null&&stats.pending>0;
   const scale=Math.max(0.001,rate||0,required||0);
   const expired=available!==null&&available<=0;
   const status=stats.pending===0?'PAD finalizado':!target?'Seleccioná una fecha para evaluar el escenario.':expired?'Fecha objetivo vencida.':rate===null?'Sin velocidad histórica suficiente para comparar.':rate>=required?'Al ritmo actual, el objetivo es alcanzable.':'Se requiere incrementar el ritmo de fractura.';
-  const table=`<div class="sensitivity-wrap"><h4>Sensibilidad · ${esc(y.nombre)}</h4><p class="muted small">Objetivo ±3 días. Horas restantes incluidas.</p>${!target?'<p class="muted">Elegí una fecha en el simulador.</p>':`<table class="scenario-table"><thead><tr><th>Fecha objetivo</th><th>Días disp.</th><th>Etapas/día</th></tr></thead><tbody>${[-3,-2,-1,0,1,2,3].map(i=>{const d=dayKey(addDays(new Date(target+'T00:00:00Z'),i)),sc=scenario(stats,d);return `<tr class="${i===0?'scenario-selected':''}"><td><button class="scenario-date" data-target-yard="${esc(y.id)}" data-target-date="${d}">${dateLabel(new Date(d+'T00:00:00Z'))}${i===0?' •':''}</button></td><td>${sc.available>0?fmt2(sc.available):'—'}</td><td class="${sc.required!==null&&rate!==null?(sc.required>rate?'scenario-bad':'scenario-good'):''}">${fmt2(sc.required)}</td></tr>`}).join('')}</tbody></table>`}</div>`;
+  const table=`<div class="sensitivity-wrap"><h4>Sensibilidad · ${esc(y.nombre)}</h4><p class="muted small">Objetivo ±3 días. Horas restantes incluidas.</p>${!target?'<p class="muted">Elegí una fecha en el simulador.</p>':`<table class="scenario-table"><thead><tr><th>Fecha objetivo</th><th>Días disp.</th><th>Etapas/día</th>${eq?'<th>Equiv./día</th>':''}</tr></thead><tbody>${[-3,-2,-1,0,1,2,3].map(i=>{const d=dayKey(addDays(new Date(target+'T00:00:00Z'),i)),sc=scenario(stats,d);return `<tr class="${i===0?'scenario-selected':''}"><td><button class="scenario-date" data-target-yard="${esc(y.id)}" data-target-date="${d}">${dateLabel(new Date(d+'T00:00:00Z'))}${i===0?' •':''}</button></td><td>${sc.available>0?fmt2(sc.available):'—'}</td><td class="${sc.required!==null&&rate!==null?(sc.required>rate?'scenario-bad':'scenario-good'):''}">${fmt2(sc.required)}</td>${eq?`<td>${eqRate(sc.required)}</td>`:''}</tr>`}).join('')}</tbody></table>`}</div>`;
   if(onlyTable)return `<article class="panel">${table}</article>`;
   return `<article class="panel simulation-panel"><h3>Simulador de finalización · ${esc(y.nombre)}</h3><p class="muted small">Escenario individual. No modifica Excel ni GitHub.</p><div class="sim-summary"><div><small>Fin estimado al ritmo real</small><strong>${dateLabel(stats.forecast)}</strong></div><div><small>Etapas pendientes</small><strong>${fmtN(stats.pending)}</strong></div></div>
     <div class="target-controls"><label for="target-${esc(y.id)}">Fecha objetivo</label><input type="date" id="target-${esc(y.id)}" data-target-input="${esc(y.id)}" min="${dayKey(stats.now)}" value="${esc(target)}"><button type="button" class="btn subtle" data-target-clear="${esc(y.id)}">Limpiar</button></div>
     <div class="target-offsets">${[-3,-1,1,3].map(n=>`<button class="btn subtle" data-target-yard="${esc(y.id)}" data-target-offset="${n}" ${target?'':'disabled'}>${n>0?'+':''}${n} d</button>`).join('')}</div>
-    <div class="sim-summary sim-output"><div><small>Días disponibles</small><strong>${available>0?fmt2(available):'—'}</strong></div><div><small>Velocidad requerida</small><strong>${fmt2(required)} <small>e/d</small></strong></div></div>
+    <div class="sim-summary sim-output"><div><small>Días disponibles</small><strong>${available>0?fmt2(available):'—'}</strong></div><div><small>Velocidad requerida</small><strong>${fmt2(required)} <small>e/d</small></strong>${eq?`<small>Equivalentes/día: ${eqRate(required)}</small>`:''}</div></div>
     ${comparable?`<div class="sim-bars"><div><span>Velocidad real · 7 días</span><strong>${fmt2(rate)} e/d</strong></div><div class="progress-track"><span style="width:${rate/scale*100}%;background:var(--accent)"></span></div><div><span>Velocidad requerida</span><strong>${fmt2(required)} e/d</strong></div><div class="progress-track"><span style="width:${required/scale*100}%;background:${required>rate?'var(--danger)':'var(--success)'}"></span></div></div>`:''}
     <p class="scenario-status ${comparable?(required>rate?'scenario-bad':'scenario-good'):''}">${esc(status)}</p><p class="muted small">Límite: fin del día objetivo (hora argentina). Se consideran fracciones del día. La proyección supone ritmo constante.</p>${showSensitivity?table:''}</article>`;
 }
@@ -392,9 +403,10 @@ function renderKpi(){
   const selected=selectedYards(),stats=kpiStats(selected),mobile=state.view==='movil',components=currentComponents();
   const pub=selected.filter(y=>y.hasData).map(y=>Date.parse(y.lastUpdate||'')).filter(Number.isFinite).sort((a,b)=>a-b)[0];
   let html=titleTop(mobile?'CONSULTA RÁPIDA · CELULAR':'INDICADORES DE FRACTURA',mobile?'Vista móvil':'Tableros KPI',`Día operativo: ${dateLabel(stats.now)} · hora argentina.`, `<button class="btn subtle" data-action="config">Configurar vista</button><button class="btn primary" data-action="share">Copiar enlace</button>${!mobile?'<button class="btn subtle" data-action="fullscreen">Pantalla completa</button>':''}`);
-  html+=`<div class="controls-row">${filterButtons()}<button class="btn" data-nav="${mobile?'kpi':'movil'}">${mobile?'Volver a KPI':'Abrir vista móvil ↗'}</button></div><div class="data-caption">Última publicación${stats.active.length>1?' (más antigua de la selección)':''}: <strong>${Number.isFinite(pub)?dateLabel(argentinaWall(new Date(pub)),true):'—'}</strong> · ${state.dataMode==='web'?'Consulta JSON cada 30 s':'Copia local / manual'}</div>`;
-  if(!stats.planned)html+=alertBanner('Sin pozos configurados para esta selección. No se muestran ceros ficticios.','info');
-  else if(stats.partial)html+=alertBanner('La selección incluye un yacimiento sin datos. Los resultados corresponden solo a los yacimientos con registros.','info');
+  html+=`<div class="controls-row">${filterButtons()}<button class="btn" data-nav="${mobile?'kpi':'movil'}">${mobile?'Volver a KPI':'Abrir vista móvil ↗'}</button></div><div class="data-caption">Última publicación${stats.active.length>1?' (más antigua de la selección)':''}: <strong>${Number.isFinite(pub)?dateLabel(argentinaWall(new Date(pub)),true):'—'}</strong> · ${state.dataMode==='web'?`Consulta JSON cada ${state.refreshSeconds} s`:'Copia local / manual'}</div>`;
+  html+=`<div class="data-caption">${selected.map(y=>'<strong>'+esc(y.nombre)+'</strong> · '+esc(frontLabel(y))).join(' &nbsp; | &nbsp; ')}</div>`;
+  if(!stats.planned)html+=alertBanner(selected.every(y=>y.operation?.status==='inactive'&&!y.readError)?'Sin operación activa.':'Sin pozos configurados para esta selección. No se muestran ceros ficticios.','info');
+  else if(stats.partial)html+=alertBanner('La selección incluye un frente con datos o configuración no confirmados. Resultados provisionales; verificar con Sala.','info');
   if(stats.planned&&stats.velocity7===null)html+=alertBanner('No se puede confirmar la cobertura de los siete días completos. Las proyecciones de ritmo quedan sin valor.','info');
   const warnings=selected.flatMap(y=>(y.issues||[]).map(i=>y.nombre+': '+i.text));
   if(warnings.length)html+=alertBanner('<strong>Control de calidad de datos:</strong> '+esc(warnings.slice(0,5).join(' · '))+(warnings.length>5?' · '+(warnings.length-5)+' más; ver cálculo.':'')+'. '+(stats.invalid?'Los conteos son provisionales; velocidad y proyecciones bloqueadas hasta corregir las inconsistencias.':'Duplicados idénticos descontados.'));
@@ -403,6 +415,10 @@ function renderKpi(){
   if(stats.equivalents.missing.length)html+=alertBanner('Equivalentes no disponibles: '+esc(stats.equivalents.missing.map(y=>y.nombre+' ('+(y.designConfig?.reason||'sin configuración')+')').join(' · '))+'. Verificar configuración de Ingeniería en Excel. Los indicadores físicos se mantienen.','info');
   const missingModes=stats.events.filter(e=>e.mode==='unknown').length;
   if(missingModes)html+=alertBanner(`${fmtN(missingModes)} etapas realizadas sin modalidad informada o consistente. Se incluyen en los totales físicos y, cuando corresponde, en equivalentes; no se atribuyen a Zipper ni Simulfrac.`,'info');
+  if(ENABLE_BOMBEO){
+    html+=`<div class="filter-group" role="group" aria-label="Tipo de indicadores"><button class="filter-chip ${state.kpiSection==='avance'?'active':''}" data-kpi-section="avance">Avance operativo</button><button class="filter-chip ${state.kpiSection==='bombeo'?'active':''}" data-kpi-section="bombeo">Eficiencia operativa</button></div>`;
+    if(state.kpiSection==='bombeo')return html+renderBombeo(selected);
+  }
   html+=renderMetricGrid(stats);
   const ordered=components.slice();
   // Si el KPI requerido es visible, el selector de fecha sigue disponible aunque se oculte su panel.
@@ -414,7 +430,7 @@ function renderKpi(){
     if(id==='simulation')html+=`<section class="section scenario-grid">${stats.active.map(y=>simulationPanel(y,kpiStats([y],stats.now))).join('')||'<article class="panel muted">Simulador: sin etapas programadas.</article>'}</section>`;
     if(id==='sensitivity')html+=`<section class="section scenario-grid">${stats.active.map(y=>simulationPanel(y,kpiStats([y],stats.now),false,true)).join('')}</section>`;
   }
-  html+=`<p class="kpi-description">Días completos: 00:00–24:00 hora argentina. Los días sin fractura cuentan como cero dentro del período cubierto; antes del primer registro o después del último día confirmado de publicación se indica —. La última publicación no certifica que el reporte esté completo. La velocidad se divide por 7; el día actual se excluye. ${stats.equivalents.show?'Equivalentes = suma de etapas físicas de cada PAD × su factor de diseño configurado por Ingeniería, independiente de la modalidad. ':''} Velocidad y proyecciones permanecen en etapas físicas. Las proyecciones usan la fecha actual y el ritmo de 7 días. En ambos yacimientos, el fin estimado corresponde al último frente en terminar. Los escenarios se guardan solo en este navegador, por yacimiento. La configuración del escenario no se incluye al copiar el enlace.</p>`;
+  html+=`<p class="kpi-description">Días completos: 00:00–24:00 hora argentina. Los días sin fractura cuentan como cero dentro del período cubierto; antes del primer registro o después del último día confirmado de publicación se indica —. La última publicación no certifica que el reporte esté completo. La velocidad se divide por 7; el día actual se excluye. ${stats.equivalents.show?'Equivalentes = suma de etapas físicas de cada PAD × su factor de diseño configurado por Ingeniería, independiente de la modalidad. ':''} Las proyecciones permanecen en etapas físicas; la velocidad equivalente es informativa. Las proyecciones usan la fecha actual y el ritmo de 7 días. En ambos frentes, el fin estimado corresponde al último frente en terminar. Los escenarios se guardan solo en este navegador, por frente. La configuración del escenario no se incluye al copiar el enlace.</p>`;
   return html;
 }
 function updateStatus(){
@@ -428,7 +444,7 @@ function updateStatus(){
   for(const id of ['sideDot','topDot'])document.getElementById(id).className='live-dot'+(err?' err':ok?' ok':'');
   document.getElementById('syncPill').title=err?state.lastError:(state.raw?`Generado: ${state.raw.generadoEn||'sin fecha'}`:'');
   if(state.raw){document.getElementById('footerDate').textContent=`Fuente: ${state.raw.origenLibro||'JSON'} · ${isLocal?'Copia local · sin actualización automática':`Refresco JSON: ${state.refreshSeconds}s`}`}
-  document.getElementById('refreshBtn').title=offline?'Recargar datos locales (no consulta JSON en file://)':'Volver a consultar JSON de ambos yacimientos';
+  document.getElementById('refreshBtn').title=offline?'Recargar datos locales (no consulta JSON en file://)':'Volver a consultar JSON de ambos frentes';
 }
 function renderNav(){
   document.body.classList.toggle('light',state.light);
@@ -436,7 +452,7 @@ function renderNav(){
   document.body.classList.toggle('sidebar-collapsed',state.sidebarCollapsed);
   document.querySelectorAll('[data-nav]').forEach(b=>b.classList.toggle('active',b.dataset.nav===state.view));
   const yardNav=document.getElementById('yardNav');
-  yardNav.innerHTML=`<button class="yard-link ${state.yard==='todos'?'active':''}" data-yard="todos"><span class="yard-dot" style="background:#99b3d0"></span><span class="yard-name">Ambos yacimientos</span></button>`+
+  yardNav.innerHTML=`<button class="yard-link ${state.yard==='todos'?'active':''}" data-yard="todos"><span class="yard-dot" style="background:#99b3d0"></span><span class="yard-name">Todos los frentes</span></button>`+
     state.model.map(y=>`<button class="yard-link ${state.yard===y.id?'active':''}" data-yard="${esc(y.id)}"><span class="yard-dot" style="background:${safeColor(y.color)}"></span><span class="yard-name">${esc(y.nombre)}</span><span class="yard-count">${y.hasData?y.wells.length:'—'}</span></button>`).join('');
   document.getElementById('currentBreadcrumb').textContent={pozos:'Estado de pozos',kpi:'Tableros KPI',movil:'Vista móvil'}[state.view];
   const toggle=document.getElementById('sidebarToggle');
@@ -447,7 +463,7 @@ function render(){
   renderNav();updateStatus();
   const main=document.getElementById('mainContent');
   if(!state.raw){
-    main.innerHTML=state.lastError?`<div class="empty-dashboard">${alertBanner('<strong>No hay datos para mostrar.</strong> Verificá los archivos incluidos y probá cargar un JSON desde el ícono ⇪.')}</div>`:'<div class="loading"><div class="spinner"></div><h2>Cargando información…</h2><p>Consultando JSON por yacimiento</p></div>';
+    main.innerHTML=state.lastError?`<div class="empty-dashboard">${alertBanner('<strong>No hay datos para mostrar.</strong> Verificá los archivos incluidos y probá cargar un JSON desde el ícono ⇪.')}</div>`:'<div class="loading"><div class="spinner"></div><h2>Cargando información…</h2><p>Consultando JSON por frente</p></div>';
     return;
   }
   if(state.yard!=='todos'&&!state.model.some(y=>y.id===state.yard))state.yard='todos';
@@ -462,7 +478,7 @@ function render(){
 function urlForCurrent(){
   const url=new URL(location.href);
   url.searchParams.set('vista',state.view);
-  url.searchParams.set('yacimiento',state.yard);
+  url.searchParams.delete('yacimiento');url.searchParams.set('frente',state.yard);
   if(state.view==='kpi'||state.view==='movil'){url.searchParams.set('metricas',currentMetrics().join(','));url.searchParams.set('componentes',currentComponents().join(','));}
   else {url.searchParams.delete('metricas');url.searchParams.delete('componentes');}
   url.searchParams.delete('modo');
@@ -534,7 +550,7 @@ function saveSettings(){
   for(const y of state.model){
     const cbs=[...document.querySelectorAll(`#wellSettings input[data-well-yard="${CSS.escape(y.id)}"]`)];
     const checked=cbs.filter(x=>x.checked);
-    if(cbs.length&&!checked.length){showToast('Dejá al menos un pozo visible por yacimiento.');return}
+    if(cbs.length&&!checked.length){showToast('Dejá al menos un pozo visible por frente.');return}
     hidden[y.id]=cbs.filter(x=>!x.checked).map(x=>x.dataset.well);
   }
   state.metrics=ms;state.mobileMetrics=mobileMs;state.hidden=hidden;
@@ -588,10 +604,10 @@ async function fetchData(manual=false){
       return;
     }
     // Dos archivos independientes: evita el límite de tamaño del repository_dispatch.
-    // Se leen ambos cada 30 s (valor de state.refreshSeconds).
+    // Se leen ambos cada 10 s (valor de state.refreshSeconds).
     const archivos=[
-      {id:'la-calera',archivo:'data-la-calera.json',nombre:'La Calera',color:'#5d94ff',hoja:'LA_CALERA'},
-      {id:'bajo-del-choique',archivo:'data-bajo-del-choique.json',nombre:'Bajo del Choique',color:'#42b6ad',hoja:'BAJO_DEL_CHOIQUE'}
+      {id:'frente-1',archivo:'data-frente-1.json',nombre:'Frente 1',color:'#5d94ff',hoja:'ESTADO_POZOS'},
+      {id:'frente-2',archivo:'data-frente-2.json',nombre:'Frente 2',color:'#42b6ad',hoja:'ESTADO_POZOS'}
     ];
     const datos=await Promise.all(archivos.map(async meta=>{
       try{
@@ -609,28 +625,20 @@ async function fetchData(manual=false){
       errores.push(`${meta.nombre}: ${error}`);
       // Conservar la información anteriormente recibida si un archivo falla.
       const previo=prev.find(y=>y.id===meta.id);
-      return previo||{...meta,estado:'sin_datos',items:[]};
+      return {...(previo||{...meta,estado:'sin_datos',items:[]}),readError:error};
     });
-    // Si ambos archivos faltan, intentar compatibilidad con el JSON anterior.
-    if(datos.every(d=>d.error)){
-      const legacy=await fetch(`./data.json?ts=${Date.now()}`,{cache:'no-store'});
-      if(!legacy.ok)throw new Error('No se pudieron leer los JSON por yacimiento: '+errores.join(' · '));
-      receiveData(await legacy.json(),'web');
-      if(manual)showToast('Actualización desde JSON anterior.');
-      return;
-    }
     const timestamps=datos.filter(d=>d.obj?.lastUpdate).map(d=>String(d.obj.lastUpdate)).sort();
     const consolidado={schemaVersion:2,generadoEn:timestamps.at(-1)||null,
       origenLibro:'Excel Teams → Power Automate → GitHub',yacimientos};
     receiveData(consolidado,'web');
     if(errores.length){state.lastError='Sin actualizar '+errores.join(' · ');updateStatus();}
-    if(manual)showToast(errores.length?'Actualización parcial: revisá estado de lectura.':'JSON de ambos yacimientos actualizado.');
+    if(manual)showToast(errores.length?'Actualización parcial: revisá estado de lectura.':'JSON de ambos frentes actualizado.');
   }catch(err){
     state.lastError=String(err.message||err);
     updateStatus();
     if(!state.raw)render();
     if(manual)showToast('No fue posible leer los datos: '+state.lastError);
-  }finally{refresh.disabled=false;seqState.reading=false;if(location.protocol!=='file:')void refreshSequences();}
+  }finally{refresh.disabled=false;seqState.reading=false;if(ENABLE_SEQUENCE&&location.protocol!=='file:')void refreshSequences();}
 }
 
 function init(){
@@ -650,16 +658,17 @@ function init(){
   document.getElementById('resetPrefs').addEventListener('click',resetSettings);
   document.getElementById('savePrefs').addEventListener('click',saveSettings);
   document.getElementById('settingsDialog').addEventListener('click',e=>{const btn=e.target.closest('[data-move-kpi]');if(btn)moveMetric(btn);});
-  function storeTarget(id,value){if(validTarget(value))state.targets[id]=value;else delete state.targets[id];storage.set('sala_targets_v61',state.targets);render();}
-  document.addEventListener('change',e=>{const input=e.target.closest('[data-target-input]');if(input)storeTarget(input.dataset.targetInput,input.value);const toggle=e.target.closest('[data-seq-toggle]');if(toggle){seqState.show[toggle.dataset.seqToggle]=toggle.checked;storage.set('sala_seq_show_v62',seqState.show);updateSequencePanels();}});
+  function storeTarget(id,value){const y=state.model.find(y=>y.id===id);if(!y)return;const key=targetKey(y);if(validTarget(value))state.targets[key]=value;else delete state.targets[key];storage.set('sala_targets_v61',state.targets);render();}
+  document.addEventListener('change',e=>{if(e.target.matches('[data-bombeo-date]')){state.pumpingDate=e.target.value;render();return;}const input=e.target.closest('[data-target-input]');if(input)storeTarget(input.dataset.targetInput,input.value);const toggle=e.target.closest('[data-seq-toggle]');if(toggle){seqState.show[toggle.dataset.seqToggle]=toggle.checked;storage.set('sala_seq_show_v62',seqState.show);updateSequencePanels();}});
   document.addEventListener('input',e=>{if(e.target.matches('[data-seq-range]')){const id=e.target.dataset.yardId;seqState.manualRange[id]=true;seqState.ranges[id]??={};seqState.ranges[id][e.target.dataset.seqRange]=e.target.value;updatePrintButton(id);}});
   document.addEventListener('click',event=>{
+    const section=event.target.closest('[data-kpi-section]');if(section&&ENABLE_BOMBEO){state.kpiSection=section.dataset.kpiSection;render();return;}
     const next=event.target.closest('[data-seq-next]');if(next){delete seqState.manualRange[next.dataset.seqNext];updateSequencePanels();return;}
     const print=event.target.closest('[data-seq-print]');if(print){void printSequence(print.dataset.seqPrint);return;}
     if(event.target.closest('[data-audit-velocity]')){openVelocityAudit();return;}
     const target=event.target.closest('[data-target-yard],[data-target-clear]');
     if(target){if(target.dataset.targetClear){storeTarget(target.dataset.targetClear,'');return;}
-      const id=target.dataset.targetYard, old=state.targets[id];let date=target.dataset.targetDate;
+      const id=target.dataset.targetYard, old=getTarget(state.model.find(y=>y.id===id));let date=target.dataset.targetDate;
       if(!date&&validTarget(old))date=dayKey(addDays(new Date(old+'T00:00:00Z'),Number(target.dataset.targetOffset)));
       if(validTarget(date)&&date>=dayKey(argentinaWall()))storeTarget(id,date);return;}
     const el=event.target.closest('[data-nav],[data-yard],[data-open-yard],[data-action]');
@@ -677,7 +686,7 @@ function init(){
   window.addEventListener('popstate',()=>{
     const p=new URLSearchParams(location.search);
     state.view=['pozos','kpi','movil'].includes(p.get('vista'))?p.get('vista'):(p.get('modo')==='gerencial'?'movil':'pozos');
-    state.yard=p.get('yacimiento')||'todos';
+    state.yard=frontParam(p);
     const ids=(p.get('metricas')||'').split(',').filter(id=>KPI_CATALOG.some(k=>k.id===id));
     if(ids.length){if(state.view==='movil')state.mobileMetrics=ids;else if(state.view==='kpi')state.metrics=ids;}
     if(p.has('componentes')){const c=normalizeComponents((p.get('componentes')||'').split(','),[]);if(state.view==='movil')state.mobileComponents=c;else if(state.view==='kpi')state.components=c;}
@@ -695,7 +704,7 @@ const WELL_TINTS=['#fffbd2','#eef8df','#e5eef8','#ffe8e8','#fafafa','#eeeeee'];
 function wellKey(v){return String(v??'').trim().replace(/\(h\)/ig,'').replace(/\s+/g,'').toLowerCase();}
 function wellStyle(w){const i=Math.max(0,Math.min(5,Number(String(w.id).slice(1))-1||0));return `--well-color:${WELL_COLORS[i]};--well-tint:${WELL_TINTS[i]};--well-ink:${[2,3].includes(i)?'#ffffff':'#15334b'}`;}
 const seqState={show:storage.get('sala_seq_show_v62',{})||{},ranges:{},manualRange:{},data:{},reading:false,seqReading:false,printing:false};
-const SEQ_IDS=['la-calera','bajo-del-choique'];
+const SEQ_IDS=['frente-1','frente-2'];
 const seqFile=id=>`secuencia-${id}.json`;
 function integerStage(v){if(v===null||v===undefined||String(v).trim()==='')return null;const m=String(v).trim().match(/^E?([1-9]\d*)$/i);return m?Number(m[1]):NaN;}
 function normalizeSequence(obj,id){
@@ -772,4 +781,52 @@ function openVelocityAudit(){
   const issues=yards.flatMap(y=>(y.issues||[]).map(i=>y.nombre+': '+i.text));
   dlg.innerHTML=`<div class="dialog-head"><div><p class="eyebrow">TRAZABILIDAD DE KPI</p><h2>Velocidad últimos 7 días</h2></div><button class="icon-button" type="button" aria-label="Cerrar">×</button></div><div class="dialog-body"><p>Ventana: ${esc(dateLabel(stats.weekly[0].date))} a ${esc(dateLabel(stats.weekly[6].date))} · hora argentina · hoy excluido.</p><p><strong>Total: ${stats.weekly.every(d=>d.count!==null)?stats.weekly.reduce((a,d)=>a+d.count,0):'No confirmado'} etapas · divisor: 7 · resultado: ${fmtDec(stats.velocity7)} e/d</strong></p><table class="audit-table"><thead><tr><th>Día</th><th>Etapas</th><th>Zipper / Simulfrac / Sin modalidad</th><th>Detalle pozo / etapa / modalidad</th></tr></thead><tbody>${rows}</tbody></table><p class="muted small">La publicación del JSON no certifica el cierre diario; cotejar con registros oficiales. Los días sin datos confirmados no se tratan como cero. Fechas inválidas/futuras y duplicados contradictorios bloquean la velocidad. Duplicados idénticos se cuentan una sola vez.</p>${issues.length?'<h3>Observaciones</h3>'+issues.map(x=>'<p class="small">'+esc(x)+'</p>').join(''):''}</div>`;
   dlg.querySelector('button').onclick=()=>dlg.close();dlg.addEventListener('close',()=>dlg.remove(),{once:true});document.body.append(dlg);dlg.showModal();
+}
+
+// v6.3.3: contrato de bombeo opcional. No se publica ni muestra por defecto.
+// Una fila por fecha argentina / SET / operación, ya recortada a día y clase P.
+function pumpingRows(y){
+  const b=y.bombeo, op=y.operation;
+  if(op?.status!=='active'||!y.designConfig?.ok||y.readError||!b||b.schemaVersion!==1||!Array.isArray(b.items)||!Number.isFinite(Date.parse(b.lastUpdate||'')))return {ok:false,rows:[],reason:'Fuente o configuración no confirmada'};
+  const keys=new Set(), rows=[];
+  for(const r of b.items){
+    if(!r||r.Frente!==y.id||r.Yacimiento!==op.field||r.PAD!==op.pad||!String(r.SET??'').trim()||!validTarget(r.Fecha)||r.Fecha>=dayKey(argentinaWall())||r.EstadoCierre!=='Cerrado')return {ok:false,rows:[],reason:'Identidad, fecha o cierre inválidos'};
+    const key=r.Fecha+'|'+String(r.SET).trim().toLowerCase();
+    if(keys.has(key))return {ok:false,rows:[],reason:'SET/día duplicado'};keys.add(key);
+    const raw=['HsSimulfrac','HsZB','HsZT','HsZP'].map(k=>String(r[k]??'').trim());
+    if(raw.some(v=>!/^\d+(?:[.,]\d+)?$/.test(v)))return {ok:false,rows:[],reason:'Horas faltantes o inválidas'};
+    const [s,zb,zt,zp]=raw.map(v=>Number(v.replace(',','.'))),cal=s/2+zb+zt+zp,rec=cal-zb/2;
+    if(!Number.isFinite(cal)||cal>24+1e-8)return {ok:false,rows:[],reason:'Revisar balance >24 h por SET/día'};
+    rows.push({date:r.Fecha,set:String(r.SET).trim(),s:s/2,zb,zt,zp,cal,rec,pen:zb/2});
+  }
+  return {ok:true,rows,lastUpdate:b.lastUpdate};
+}
+function pumpingStats(yards,date){
+  const active=yards.filter(y=>y.operation?.status==='active'&&y.hasData);
+  if(yards.some(y=>y.operation?.status==='unknown'||y.readError||(y.operation?.status==='active'&&!y.hasData)))return {ok:false,reason:'Selección con datos de frente no confirmados'};
+  if(!active.length)return {ok:false,reason:'Sin frente activo'};
+  const sources=active.map(pumpingRows);
+  if(sources.some(x=>!x.ok))return {ok:false,reason:sources.filter(x=>!x.ok).map(x=>x.reason).join(' · ')};
+  const rows=sources.flatMap(x=>x.rows.filter(r=>r.date===date));
+  if(sources.some(x=>!x.rows.some(r=>r.date===date)))return {ok:false,reason:'Falta cierre diario de un frente'};
+  const sets=new Set(rows.map(r=>r.set.toLowerCase()));
+  if(sets.size!==rows.length)return {ok:false,reason:'SET duplicado entre frentes'};
+  const sum=k=>rows.reduce((a,r)=>a+r[k],0), available=24*rows.length;
+  return {ok:true,rows,available,cal:sum('cal'),rec:sum('rec'),pen:sum('pen'),s:sum('s'),zb:sum('zb'),zt:sum('zt'),zp:sum('zp'),lastUpdate:sources.map(x=>x.lastUpdate).sort()[0]};
+}
+function renderBombeo(yards){
+  const maxDate=dayKey(addDays(argentinaWall(),-1)), date=validTarget(state.pumpingDate)&&state.pumpingDate<=maxDate?state.pumpingDate:maxDate, b=pumpingStats(yards,date);
+  const control=`<section class="section"><div class="target-controls"><label for="bombeo-date">Día calendario cerrado</label><input type="date" id="bombeo-date" data-bombeo-date max="${maxDate}" value="${date}"></div></section>`;
+  const h=v=>fmt2(v)+' h';
+  if(!b.ok)return control+`<section class="section"><article class="panel"><h3>Eficiencia operativa · ${esc(date)}</h3><p class="muted">${esc(b.reason)}. Sin datos confirmados; no se muestran ceros.</p></article></section>`;
+  const cards=[['Bombeo calendario',h(b.cal)],['Bombeo reconocido',h(b.rec)],['Penalización Bundle',h(b.pen)],['Utilización física',fmtDec(100*b.cal/b.available)+'%'],['Utilización reconocida',fmtDec(100*b.rec/b.available)+'%'],['Participación Simulfrac',b.cal?fmtDec(100*b.s/b.cal)+'%':'—']];
+  const breakdown=[['Simulfrac calendario',b.s],['Zipper Bundle',b.zb],['Zipper Terceros / Pozo',b.zt],['Zipper planificado',b.zp],['Resto sin bombeo',b.available-b.cal]];
+  return control+`<section class="section"><div class="section-head"><h2>Eficiencia operativa · ${esc(date)}</h2><p>Último cierre diario · ${esc(b.lastUpdate)} · ${b.available} h-set</p></div><div class="metric-grid">${cards.map(([k,v])=>`<article class="metric-card"><div class="metric-top">${esc(k)}</div><div class="metric-value">${esc(v)}</div></article>`).join('')}</div><article class="panel"><h3>Distribución diaria de horas</h3>${breakdown.map(([k,v])=>`<p>${esc(k)} · ${h(v)}</p>`).join('')}<p class="muted small">El resto sin bombeo no representa necesariamente NPT.</p></article>${pumpingChart(yards,date)}</section>`;
+}
+
+function pumpingChart(yards,date){
+  const days=Array.from({length:7},(_,i)=>dayKey(addDays(new Date(date+'T00:00:00Z'),i-6)));
+  const rows=days.map(d=>({date:d,...pumpingStats(yards,d)}));
+  const max=Math.max(24,...rows.filter(r=>r.ok).map(r=>r.available));
+  return `<article class="panel"><h3>Horas de bombeo · últimos 7 días cerrados</h3><p class="muted small">Horas calendario por código; línea de horas reconocidas. Los días faltantes no equivalen a cero.</p><div class="weekly-chart"><svg viewBox="0 0 380 190" role="img" aria-label="Horas calendario y reconocidas por día">${[0,0.25,0.5,0.75,1].map(f=>`<line x1="30" y1="${155-f*130}" x2="374" y2="${155-f*130}" class="chart-grid"/><text x="25" y="${158-f*130}" text-anchor="end" class="chart-axis">${fmtN(max*f)}</text>`).join('')}${rows.map((r,i)=>{const x=40+i*48;if(!r.ok)return `<text x="${x+13}" y="148" text-anchor="middle" class="chart-number">—</text><text x="${x+13}" y="172" text-anchor="middle" class="chart-axis">${r.date.slice(8)}/${r.date.slice(5,7)}</text>`;let cum=0;return [['s','#168b9a'],['zb','#da9c3a'],['zt','#5085c9'],['zp','#8b79b3']].map(([k,c])=>{const h=r[k]/max*130;cum+=h;return `<rect x="${x}" y="${155-cum}" width="26" height="${h}" fill="${c}"/>`;}).join('')+`<line x1="${x-2}" x2="${x+28}" y1="${155-r.rec/max*130}" y2="${155-r.rec/max*130}" stroke="currentColor" stroke-width="2"/><text x="${x+13}" y="172" text-anchor="middle" class="chart-axis">${r.date.slice(8)}/${r.date.slice(5,7)}</text>`;}).join('')}</svg></div><div class="chart-legend">${[['Simulfrac','#168b9a'],['Zipper Bundle','#da9c3a'],['Zipper Terceros / Pozo','#5085c9'],['Zipper planificado','#8b79b3']].map(([n,c])=>`<span><i class="chart-key" style="background:${c}"></i>${n}</span>`).join('')}<span>— horas reconocidas</span></div></article>`;
 }

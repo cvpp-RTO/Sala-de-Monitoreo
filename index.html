@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0a1222">
   <meta name="description" content="Visualizador de pozos y KPIs de la Sala de Monitoreo de Completaciones">
   <title>Sala | Estado de pozos</title>
-  <link rel="stylesheet" href="styles.css?v=6.3.2">
+  <link rel="stylesheet" href="styles.css?v=6.3.3.1">
 </head>
 <body>
   <div class="shell" id="shell">
@@ -18,9 +18,9 @@
         <button type="button" data-nav="kpi" class="nav-link"><span class="nav-icon">▥</span><span>Tableros KPI</span></button>
         <button type="button" data-nav="movil" class="nav-link"><span class="nav-icon">▣</span><span>Vista móvil</span></button>
       </nav>
-      <div class="side-section-label" style="margin-top:28px">YACIMIENTOS</div>
+      <div class="side-section-label" style="margin-top:28px">FRENTES</div>
       <div id="yardNav" class="yard-nav"></div>
-      <div class="side-bottom"><div class="status-light"><span class="live-dot" id="sideDot"></span><span id="sideStatus">Consultando JSON</span></div><small>En la web: consulta JSON cada 30 s</small><small class="side-version">VERSIÓN 6.3.2 · CONTROL DE SALA</small></div>
+      <div class="side-bottom"><div class="status-light"><span class="live-dot" id="sideDot"></span><span id="sideStatus">Consultando JSON</span></div><small>En la web: consulta JSON cada 10 s</small><small class="side-version">VERSIÓN 6.3.3.1 · CONTROL DE SALA</small></div>
     </aside>
     <div class="main-column">
       <header class="topbar">
@@ -34,8 +34,8 @@
           <button id="configBtn" class="icon-button" aria-label="Configurar tablero" title="Configurar tablero">⚙</button>
         </div>
       </header>
-      <main class="main" id="mainContent" aria-live="polite"><div class="loading"><div class="spinner"></div><h2>Cargando información…</h2><p>Consultando JSON por yacimiento</p></div></main>
-      <footer class="footer"><span>SALA / OPS · Visualizador independiente</span><span id="footerDate">Fuente: JSON por yacimiento</span></footer>
+      <main class="main" id="mainContent" aria-live="polite"><div class="loading"><div class="spinner"></div><h2>Cargando información…</h2><p>Consultando JSON por frente</p></div></main>
+      <footer class="footer"><span>SALA / OPS · Visualizador independiente</span><span id="footerDate">Fuente: JSON por frente</span></footer>
     </div>
   </div>
   <nav class="mobile-nav" aria-label="Navegación móvil">
@@ -64,6 +64,6 @@
   <div id="toast" role="status" aria-live="polite" class="toast" hidden></div>
   <input id="jsonFileInput" type="file" accept=".json,application/json" hidden>
   <script src="datos_locales.js" defer></script>
-  <script src="app.js?v=6.3.2" defer></script>
+  <script src="app.js?v=6.3.3.1" defer></script>
 </body>
 </html>

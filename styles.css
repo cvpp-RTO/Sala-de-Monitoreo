@@ -143,3 +143,6 @@ body.light .metric-foot.emph{color:var(--equivalent-ink)}
   .topbar .sync-pill{margin-right:auto;min-width:0;max-width:calc(100% - 150px)}
   .topbar .top-actions .icon-button{flex:none}
 }
+
+/* v6.3.3: nueve tarjetas, preferencias anteriores preservadas */
+@media(min-width:1061px){body:not(.mobile-mode) .metric-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
