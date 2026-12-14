@@ -1,4 +1,4 @@
-/* Sala / OPS v6.3.3.1, base operativa v6.1. HTML/CSS/JS nativo, sin frameworks ni dependencias CDN.
+/* Sala / OPS v6.3.4, base operativa v6.1. HTML/CSS/JS nativo, sin frameworks ni dependencias CDN.
  * En web, lee cada 10 segundos data-frente-1.json y data-frente-2.json.
  * Contrato: cada archivo tiene {id, lastUpdate, items:[...]}.
  * Cada items[] contiene formato compatible con la salida original del Excel:
@@ -39,6 +39,9 @@ const requestedMetrics=(params.get('metricas')||'').split(',').filter(k=>KPI_CAT
 const state={
   raw:null, model:[], view:['pozos','kpi','movil'].includes(params.get('vista'))?params.get('vista'):(params.get('modo')==='gerencial'?'movil':'pozos'),
   yard:frontParam(params),
+  // Preferencias separadas: Estado de pozos conserva su filtro; KPI y móvil comparten un frente.
+  pozosYard:params.get('vista')==='kpi'||params.get('vista')==='movil'||params.get('modo')==='gerencial'?'todos':frontParam(params),
+  kpiYard:storage.get('sala_kpi_front_v634',null),
   sidebarCollapsed:storage.get('sala_sidebar_collapsed_v3',false),
   metrics:normalizeMetrics(storage.get('sala_metrics_desktop_v61',DEFAULT_KPI),DEFAULT_KPI),
   mobileMetrics:normalizeMetrics(storage.get('sala_metrics_mobile_v61',DEFAULT_MOBILE_KPI),DEFAULT_MOBILE_KPI),
@@ -178,7 +181,25 @@ function parseYard(y){
   return {...y,operation,wells,events,issues,reference:ref,hasData:wells.length>0,designConfig:designConfig(y,wells)};
 }
 function validYards(){return state.model.filter(x=>x.hasData)}
-function selectedYards(){return state.yard==='todos'?state.model:state.model.filter(y=>y.id===state.yard)}
+function individualKpiView(){return state.view==='kpi'||state.view==='movil';}
+function normalizeYardSelection(){
+  if(!state.raw)return false; // Esperar ambos JSON antes de elegir el primer frente activo.
+  const before=state.yard;
+  const exists=id=>id!=='todos'&&state.model.some(y=>y.id===id);
+  if(individualKpiView()){
+    if(!exists(state.yard))state.yard=exists(state.kpiYard)?state.kpiYard:(state.model.find(y=>y.operation?.status==='active'&&!y.readError)||state.model.find(y=>y.hasData&&!y.readError)||state.model[0])?.id||'';
+    if(exists(state.yard)){state.kpiYard=state.yard;storage.set('sala_kpi_front_v634',state.yard);}
+  }else{
+    if(!exists(state.yard))state.yard='todos';
+    state.pozosYard=state.yard;
+  }
+  return before!==state.yard;
+}
+function selectedYards(){
+  // Nunca permitir que una selección antigua «todos» llegue al motor KPI.
+  if(individualKpiView())return state.model.filter(y=>y.id===state.yard&&y.id!=='todos').slice(0,1);
+  return state.yard==='todos'?state.model:state.model.filter(y=>y.id===state.yard);
+}
 function computeStats(yards){
   const active=yards.filter(y=>y.hasData);
   const allWells=active.flatMap(y=>y.wells);
@@ -273,7 +294,7 @@ function titleTop(eyebrow,title,subtitle,actions=''){
 }
 function filterButtons(){
   return `<div class="filter-group" role="group" aria-label="Filtrar frente">
-    <button class="filter-chip ${state.yard==='todos'?'active':''}" data-yard="todos">Todos los frentes</button>
+    ${individualKpiView()?'':`<button class="filter-chip ${state.yard==='todos'?'active':''}" data-yard="todos">Todos los frentes</button>`}
     ${state.model.map(y=>`<button class="filter-chip ${state.yard===y.id?'active':''}" data-yard="${esc(y.id)}">${esc(y.nombre)}</button>`).join('')}
   </div>`;
 }
@@ -411,7 +432,8 @@ function renderKpi(){
   const warnings=selected.flatMap(y=>(y.issues||[]).map(i=>y.nombre+': '+i.text));
   if(warnings.length)html+=alertBanner('<strong>Control de calidad de datos:</strong> '+esc(warnings.slice(0,5).join(' · '))+(warnings.length>5?' · '+(warnings.length-5)+' más; ver cálculo.':'')+'. '+(stats.invalid?'Los conteos son provisionales; velocidad y proyecciones bloqueadas hasta corregir las inconsistencias.':'Duplicados idénticos descontados.'));
   const stale=selected.filter(y=>y.hasData&&(!Number.isFinite(Date.parse(y.lastUpdate||''))||Date.now()-Date.parse(y.lastUpdate)>6*3600000));
-  if(stale.length||state.lastError)html+=alertBanner('Datos posiblemente desactualizados: '+esc(stale.map(y=>y.nombre).join(', ')||state.lastError)+'. Umbral orientativo: 6 h desde la publicación; verificar con Sala.');
+  const selectedErrors=selected.filter(y=>y.readError).map(y=>y.nombre+': '+y.readError);
+  if(stale.length||selectedErrors.length)html+=alertBanner('Datos posiblemente desactualizados: '+esc([...new Set([...stale.map(y=>y.nombre),...selectedErrors])].join(' · '))+'. Umbral orientativo: 6 h desde la publicación; verificar con Sala.');
   if(stats.equivalents.missing.length)html+=alertBanner('Equivalentes no disponibles: '+esc(stats.equivalents.missing.map(y=>y.nombre+' ('+(y.designConfig?.reason||'sin configuración')+')').join(' · '))+'. Verificar configuración de Ingeniería en Excel. Los indicadores físicos se mantienen.','info');
   const missingModes=stats.events.filter(e=>e.mode==='unknown').length;
   if(missingModes)html+=alertBanner(`${fmtN(missingModes)} etapas realizadas sin modalidad informada o consistente. Se incluyen en los totales físicos y, cuando corresponde, en equivalentes; no se atribuyen a Zipper ni Simulfrac.`,'info');
@@ -430,7 +452,7 @@ function renderKpi(){
     if(id==='simulation')html+=`<section class="section scenario-grid">${stats.active.map(y=>simulationPanel(y,kpiStats([y],stats.now))).join('')||'<article class="panel muted">Simulador: sin etapas programadas.</article>'}</section>`;
     if(id==='sensitivity')html+=`<section class="section scenario-grid">${stats.active.map(y=>simulationPanel(y,kpiStats([y],stats.now),false,true)).join('')}</section>`;
   }
-  html+=`<p class="kpi-description">Días completos: 00:00–24:00 hora argentina. Los días sin fractura cuentan como cero dentro del período cubierto; antes del primer registro o después del último día confirmado de publicación se indica —. La última publicación no certifica que el reporte esté completo. La velocidad se divide por 7; el día actual se excluye. ${stats.equivalents.show?'Equivalentes = suma de etapas físicas de cada PAD × su factor de diseño configurado por Ingeniería, independiente de la modalidad. ':''} Las proyecciones permanecen en etapas físicas; la velocidad equivalente es informativa. Las proyecciones usan la fecha actual y el ritmo de 7 días. En ambos frentes, el fin estimado corresponde al último frente en terminar. Los escenarios se guardan solo en este navegador, por frente. La configuración del escenario no se incluye al copiar el enlace.</p>`;
+  html+=`<p class="kpi-description">Días completos: 00:00–24:00 hora argentina. Los días sin fractura cuentan como cero dentro del período cubierto; antes del primer registro o después del último día confirmado de publicación se indica —. La última publicación no certifica que el reporte esté completo. La velocidad se divide por 7; el día actual se excluye. ${stats.equivalents.show?'Equivalentes = suma de etapas físicas de cada PAD × su factor de diseño configurado por Ingeniería, independiente de la modalidad. ':''} Las proyecciones permanecen en etapas físicas; la velocidad equivalente es informativa. Las proyecciones usan la fecha actual y el ritmo de 7 días. Cada indicador corresponde únicamente al frente seleccionado. Los escenarios se guardan solo en este navegador, por frente. La configuración del escenario no se incluye al copiar el enlace.</p>`;
   return html;
 }
 function updateStatus(){
@@ -452,7 +474,7 @@ function renderNav(){
   document.body.classList.toggle('sidebar-collapsed',state.sidebarCollapsed);
   document.querySelectorAll('[data-nav]').forEach(b=>b.classList.toggle('active',b.dataset.nav===state.view));
   const yardNav=document.getElementById('yardNav');
-  yardNav.innerHTML=`<button class="yard-link ${state.yard==='todos'?'active':''}" data-yard="todos"><span class="yard-dot" style="background:#99b3d0"></span><span class="yard-name">Todos los frentes</span></button>`+
+  yardNav.innerHTML=(individualKpiView()?'':`<button class="yard-link ${state.yard==='todos'?'active':''}" data-yard="todos"><span class="yard-dot" style="background:#99b3d0"></span><span class="yard-name">Todos los frentes</span></button>`)+
     state.model.map(y=>`<button class="yard-link ${state.yard===y.id?'active':''}" data-yard="${esc(y.id)}"><span class="yard-dot" style="background:${safeColor(y.color)}"></span><span class="yard-name">${esc(y.nombre)}</span><span class="yard-count">${y.hasData?y.wells.length:'—'}</span></button>`).join('');
   document.getElementById('currentBreadcrumb').textContent={pozos:'Estado de pozos',kpi:'Tableros KPI',movil:'Vista móvil'}[state.view];
   const toggle=document.getElementById('sidebarToggle');
@@ -460,13 +482,13 @@ function renderNav(){
   toggle.setAttribute('title',state.sidebarCollapsed?'Mostrar menú lateral':'Ocultar menú lateral');
 }
 function render(){
+  if(normalizeYardSelection())updateAddress(true);
   renderNav();updateStatus();
   const main=document.getElementById('mainContent');
   if(!state.raw){
     main.innerHTML=state.lastError?`<div class="empty-dashboard">${alertBanner('<strong>No hay datos para mostrar.</strong> Verificá los archivos incluidos y probá cargar un JSON desde el ícono ⇪.')}</div>`:'<div class="loading"><div class="spinner"></div><h2>Cargando información…</h2><p>Consultando JSON por frente</p></div>';
     return;
   }
-  if(state.yard!=='todos'&&!state.model.some(y=>y.id===state.yard))state.yard='todos';
   main.innerHTML=state.view==='pozos'?renderPozos():renderKpi();
   if(state.view==='pozos'&&state.autoScroll){
     requestAnimationFrame(()=>document.querySelectorAll('.table-scroll').forEach(sc=>{
@@ -488,8 +510,12 @@ function updateAddress(replace=false){
   try { history[replace?'replaceState':'pushState']({},'',urlForCurrent()); } catch(err) { /* Algunos navegadores bloquean history en file://. */ }
 }
 function gotoView(view, yard){
-  state.view=view;if(yard!==undefined)state.yard=yard;
-  updateAddress();render();scrollTo({top:0,behavior:'smooth'});
+  const wasKpi=individualKpiView();
+  if(!wasKpi)state.pozosYard=state.yard;
+  state.view=view;
+  if(yard!==undefined)state.yard=yard;
+  else if(wasKpi!==individualKpiView())state.yard=individualKpiView()?(state.kpiYard||'todos'):state.pozosYard;
+  normalizeYardSelection();updateAddress();render();scrollTo({top:0,behavior:'smooth'});
 }
 function showToast(msg){
   const toast=document.getElementById('toast');toast.textContent=msg;toast.hidden=false;
@@ -674,7 +700,7 @@ function init(){
     const el=event.target.closest('[data-nav],[data-yard],[data-open-yard],[data-action]');
     if(!el)return;
     if(el.dataset.nav){gotoView(el.dataset.nav);return}
-    if(el.dataset.yard){state.yard=el.dataset.yard;updateAddress();render();return}
+    if(el.dataset.yard){if(individualKpiView()&&el.dataset.yard==='todos')return;state.yard=el.dataset.yard;normalizeYardSelection();updateAddress();render();return}
     if(el.dataset.openYard){gotoView('pozos',el.dataset.openYard);return}
     switch(el.dataset.action){
       case'config':openSettings();break;
