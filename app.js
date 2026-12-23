@@ -1,4 +1,4 @@
-/* Sala / OPS v6.3.8, base operativa v6.1. HTML/CSS/JS nativo, sin frameworks ni dependencias CDN.
+/* Sala / OPS v6.3.9, base operativa v6.1. HTML/CSS/JS nativo, sin frameworks ni dependencias CDN.
  * En web, lee cada 10 segundos data-frente-1.json y data-frente-2.json.
  * Contrato: cada archivo tiene {id, lastUpdate, items:[...]}.
  * Cada items[] contiene formato compatible con la salida original del Excel:
@@ -329,9 +329,10 @@ function dailyChart(stats){
     <div class="chart-legend"><span><i class="chart-key zipper"></i> Zipper</span><span><i class="chart-key simulfrac"></i> Simulfrac</span>${hasUnknown?'<span><i class="chart-key unknown"></i> Sin modalidad</span>':''}<span><i class="chart-key avg"></i> Promedio: ${fmtDec(stats.velocity7)} e/d</span></div><p class="muted small">Total físico por día. Ayer y los seis días anteriores. — = cobertura no confirmada.${hasUnknown?' Gris: etapas realizadas sin modalidad válida.':''}</p></div>`;
 }
 function padStageChart(stats){
-  const wells=stats.allWells.slice().sort((a,b)=>b.plan-a.plan);
+  const wellNumber=w=>Number(w.name.match(/\d+/)?.[0] ?? Infinity);
+  const wells=stats.allWells.slice().sort((a,b)=>wellNumber(a)-wellNumber(b));
   if(!wells.length)return '<p class="muted small">No hay pozos configurados.</p>';
-  const max=wells[0].plan;
+  const max=Math.max(...wells.map(w=>w.plan));
   const labels=['Zipper','Simulfrac','Sin modalidad','Restantes'];
   const sums=[0,0,0,0];
   const rows=wells.map(w=>{
