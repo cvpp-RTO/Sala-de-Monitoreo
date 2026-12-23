@@ -6,7 +6,25 @@
   <meta name="theme-color" content="#0a1222">
   <meta name="description" content="Visualizador de pozos y KPIs de la Sala de Monitoreo de Completaciones">
   <title>Sala | Estado de pozos</title>
-  <link rel="stylesheet" href="styles.css?v=6.3.4">
+  <link rel="stylesheet" href="styles.css?v=6.3.5">
+<style>
+.ps-chart{container-type:inline-size;font-size:13px;font-variant-numeric:tabular-nums;--well:125px;--end:42px}
+.ps-top,.ps-key,.ps-detail,.ps-key span,.ps-detail span{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.ps-top{justify-content:space-between;gap:12px;margin:10px 0 20px}
+.ps-key,.ps-detail{gap:6px 16px;font-size:12px}
+.ps-chart i{width:10px;height:10px;border-radius:50%}
+.ps0{background:#242594;color:white}.ps1{background:#226bce;color:white}.ps2{background:#f6b844;color:#432b00}.ps3{background:#dce2e9;color:#263b51}
+.ps-row{display:grid;grid-template-columns:var(--well) minmax(0,1fr);padding-right:var(--end);align-items:center;margin:14px 0}
+.ps-row strong{overflow-wrap:anywhere;padding-right:10px}
+.ps-line{display:flex;align-items:center}
+.ps-line>b{width:0;position:relative;left:7px;white-space:nowrap}
+.ps-part{container-type:inline-size;flex:none;text-align:center;line-height:26px;height:26px;font-weight:650;box-shadow:inset -1px 0 #fff9}
+.ps-axis{position:relative;margin:0 var(--end) 0 var(--well);border-top:1px solid #bac5d2;height:24px;font-size:11px}
+.ps-axis span{position:absolute;transform:translateX(-50%);top:5px}
+.ps-detail{display:none}
+@container (max-width:26px){.ps-part>span{display:none}}
+@container (max-width:680px){.ps-row{grid-template-columns:minmax(0,1fr);gap:6px;margin:18px 0}.ps-detail{display:flex;gap:4px 10px;font-size:11px;margin-right:-36px}.ps-axis{margin-left:0}.ps-part{height:20px;line-height:20px}}
+</style>
 </head>
 <body>
   <div class="shell" id="shell">
@@ -20,7 +38,7 @@
       </nav>
       <div class="side-section-label" style="margin-top:28px">FRENTES</div>
       <div id="yardNav" class="yard-nav"></div>
-      <div class="side-bottom"><div class="status-light"><span class="live-dot" id="sideDot"></span><span id="sideStatus">Consultando JSON</span></div><small>En la web: consulta JSON cada 10 s</small><small class="side-version">VERSIÓN 6.3.4 · CONTROL DE SALA</small></div>
+      <div class="side-bottom"><div class="status-light"><span class="live-dot" id="sideDot"></span><span id="sideStatus">Consultando JSON</span></div><small>En la web: consulta JSON cada 10 s</small><small class="side-version">VERSIÓN 6.3.5 · CONTROL DE SALA</small></div>
     </aside>
     <div class="main-column">
       <header class="topbar">
@@ -64,6 +82,6 @@
   <div id="toast" role="status" aria-live="polite" class="toast" hidden></div>
   <input id="jsonFileInput" type="file" accept=".json,application/json" hidden>
   <script src="datos_locales.js" defer></script>
-  <script src="app.js?v=6.3.4" defer></script>
+  <script src="app.js?v=6.3.5" defer></script>
 </body>
 </html>

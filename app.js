@@ -1,4 +1,4 @@
-/* Sala / OPS v6.3.4, base operativa v6.1. HTML/CSS/JS nativo, sin frameworks ni dependencias CDN.
+/* Sala / OPS v6.3.5, base operativa v6.1. HTML/CSS/JS nativo, sin frameworks ni dependencias CDN.
  * En web, lee cada 10 segundos data-frente-1.json y data-frente-2.json.
  * Contrato: cada archivo tiene {id, lastUpdate, items:[...]}.
  * Cada items[] contiene formato compatible con la salida original del Excel:
@@ -18,7 +18,7 @@ const KPI_CATALOG = [
 ];
 const DEFAULT_KPI = ['planned','done','pending','yesterday','today','velocity7','progress','remainingDays','forecast'];
 const DEFAULT_MOBILE_KPI = ['progress','planned','done','pending','yesterday','today','velocity7','remainingDays','forecast'];
-const COMPONENTS=[{id:'weekly',label:'Gráfico de etapas · 7 días'},{id:'wells',label:'Avance individual por pozo'},{id:'simulation',label:'Simulador de finalización'},{id:'sensitivity',label:'Tabla de sensibilidad de fechas'}];
+const COMPONENTS=[{id:'weekly',label:'Gráfico de etapas · 7 días'},{id:'wells',label:'Etapas ejecutadas vs. plan por pozo'},{id:'simulation',label:'Simulador de finalización'},{id:'sensitivity',label:'Tabla de sensibilidad de fechas'}];
 const DEFAULT_COMPONENTS=['weekly','wells','simulation','sensitivity'];
 const DEFAULT_MOBILE_COMPONENTS=['weekly','simulation','sensitivity'];
 const KNOWN_KPI=new Set(KPI_CATALOG.map(k=>k.id));
@@ -328,6 +328,32 @@ function dailyChart(stats){
     ${stats.velocity7===null?'':`<line x1="28" x2="344" y1="${y(stats.velocity7)}" y2="${y(stats.velocity7)}" class="chart-average"/>`}</svg>
     <div class="chart-legend"><span><i class="chart-key zipper"></i> Zipper</span><span><i class="chart-key simulfrac"></i> Simulfrac</span>${hasUnknown?'<span><i class="chart-key unknown"></i> Sin modalidad</span>':''}<span><i class="chart-key avg"></i> Promedio: ${fmtDec(stats.velocity7)} e/d</span></div><p class="muted small">Total físico por día. Ayer y los seis días anteriores. — = cobertura no confirmada.${hasUnknown?' Gris: etapas realizadas sin modalidad válida.':''}</p></div>`;
 }
+function padStageChart(stats){
+  const wells=stats.allWells.slice().sort((a,b)=>b.plan-a.plan);
+  if(!wells.length)return '<p class="muted small">No hay pozos configurados.</p>';
+  const max=wells[0].plan;
+  const labels=['Zipper','Simulfrac','Sin modalidad','Restantes'];
+  const sums=[0,0,0,0];
+  const rows=wells.map(w=>{
+    const nums=[0,0,0,w.plan-w.done];
+    for(const s of w.stages)if(s.completed)nums[s.mode==='zipper'?0:s.mode==='simulfrac'?1:2]++;
+    nums.forEach((n,i)=>sums[i]+=n);
+    return {w,nums};
+  });
+  const visible=i=>i!==2||sums[2]>0;
+  const pct=n=>100*n/max+'%';
+  const key=nums=>labels.map((l,i)=>visible(i)?'<span><i class="ps'+i+'"></i>'+l+' <b>'+fmtN(nums[i])+'</b></span>':'').join('');
+  const bars=rows.map(({w,nums})=>{
+    const desc=labels.map((l,i)=>visible(i)?l+' '+nums[i]:'').filter(Boolean).join(' · ')+' · Plan '+w.plan;
+    const segments=nums.map((n,i)=>n?'<div class="ps-part ps'+i+'" style="width:'+pct(n)+'"><span>'+fmtN(n)+'</span></div>':'').join('');
+    return '<div class="ps-row" title="'+desc+'"><strong>'+esc(w.name)+'</strong><div class="ps-line" role="img" aria-label="'+desc+'">'+segments+'<b>'+fmtN(w.plan)+'</b></div><div class="ps-detail">'+key(nums)+'</div></div>';
+  }).join('');
+  const step=[1,2,5,10,15,20,25,50,100,200,500,1000].find(n=>n>=max/4)||Math.ceil(max/4);
+  let axis='';
+  for(let t=0;t<=max;t+=step)axis+='<span style="left:'+pct(t)+'">'+fmtN(t)+'</span>';
+  return '<div class="ps-chart"><div class="ps-top"><strong>Acumulado del PAD · '+fmtN(stats.done)+' de '+fmtN(stats.planned)+' etapas</strong><div class="ps-key">'+key(sums)+'</div></div>'+bars+'<div class="ps-axis">'+axis+'</div></div>';
+}
+
 function compactWellList(stats){
   if(!stats.allWells.length)return '<p class="muted small">No hay pozos configurados.</p>';
   return `<div class="well-list">${stats.allWells.map(w=>`<div class="well-row"><span class="wellname">${esc(w.name)}</span><div class="progress-track"><span style="width:${Math.min(100,w.progress*100)}%"></span></div><span class="wellvalue">${fmtN(w.done)}/${fmtN(w.plan)}</span></div>`).join('')}</div>`;
@@ -447,7 +473,7 @@ function renderKpi(){
   if((currentMetrics().includes('required')||ordered.includes('sensitivity'))&&!ordered.includes('simulation'))ordered.unshift('targetOnly');
   for(const id of ordered){
     if(id==='weekly')html+=`<section class="section"><article class="panel"><h3>Etapas por día</h3><p class="muted small">Ventana móvil de 7 días calendario completos</p>${dailyChart(stats)}</article></section>`;
-    if(id==='wells')html+=`<section class="section"><article class="panel"><h3>Avance individual por pozo</h3><p class="muted small">Realizadas / programadas</p>${compactWellList(stats)}</article></section>`;
+    if(id==='wells')html+=`<section class="section"><article class="panel"><h3>Etapas ejecutadas vs. plan por pozo</h3>${padStageChart(stats)}</article></section>`;
     if(id==='targetOnly')html+=`<section class="section scenario-grid">${stats.active.map(y=>`<article class="panel"><h3>Fecha objetivo · ${esc(y.nombre)}</h3><div class="target-controls"><label for="target-${esc(y.id)}">Escenario individual</label><input type="date" id="target-${esc(y.id)}" data-target-input="${esc(y.id)}" min="${dayKey(stats.now)}" value="${esc(getTarget(y))}"><button type="button" class="btn subtle" data-target-clear="${esc(y.id)}">Limpiar</button></div></article>`).join('')}</section>`;
     if(id==='simulation')html+=`<section class="section scenario-grid">${stats.active.map(y=>simulationPanel(y,kpiStats([y],stats.now))).join('')||'<article class="panel muted">Simulador: sin etapas programadas.</article>'}</section>`;
     if(id==='sensitivity')html+=`<section class="section scenario-grid">${stats.active.map(y=>simulationPanel(y,kpiStats([y],stats.now),false,true)).join('')}</section>`;
