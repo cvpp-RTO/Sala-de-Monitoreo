@@ -1,4 +1,4 @@
-/* Sala / OPS v6.3.9, base operativa v6.1. HTML/CSS/JS nativo, sin frameworks ni dependencias CDN.
+/* Sala / OPS v6.3.10, base operativa v6.1. HTML/CSS/JS nativo, sin frameworks ni dependencias CDN.
  * En web, lee cada 10 segundos data-frente-1.json y data-frente-2.json.
  * Contrato: cada archivo tiene {id, lastUpdate, items:[...]}.
  * Cada items[] contiene formato compatible con la salida original del Excel:
@@ -20,7 +20,11 @@ const DEFAULT_KPI = ['planned','done','pending','yesterday','today','velocity7',
 const DEFAULT_MOBILE_KPI = ['progress','planned','done','pending','yesterday','today','velocity7','remainingDays','forecast'];
 const COMPONENTS=[{id:'weekly',label:'Gráfico de etapas · 7 días'},{id:'wells',label:'Etapas ejecutadas vs. plan por pozo'},{id:'simulation',label:'Simulador de finalización'},{id:'sensitivity',label:'Tabla de sensibilidad de fechas'}];
 const DEFAULT_COMPONENTS=['weekly','wells','simulation','sensitivity'];
-const DEFAULT_MOBILE_COMPONENTS=['weekly','simulation','sensitivity'];
+const DEFAULT_MOBILE_COMPONENTS=DEFAULT_COMPONENTS.slice();
+// Solo actualizar la selección predeterminada anterior. Respetar listas personalizadas.
+function mobileSelection(ids,version){
+  return !version && ids.join(',')==='weekly,simulation,sensitivity' ? DEFAULT_MOBILE_COMPONENTS.slice() : ids;
+}
 const KNOWN_KPI=new Set(KPI_CATALOG.map(k=>k.id));
 function normalizeMetrics(raw,fallback){if(!Array.isArray(raw))return fallback.slice();const ids=[...new Set(raw.filter(id=>KNOWN_KPI.has(id)))];return ids.length?ids:fallback.slice()}
 function normalizeComponents(raw,fallback){return Array.isArray(raw)?[...new Set(raw.filter(id=>COMPONENTS.some(c=>c.id===id)))]:fallback.slice()}
@@ -46,7 +50,7 @@ const state={
   metrics:normalizeMetrics(storage.get('sala_metrics_desktop_v61',DEFAULT_KPI),DEFAULT_KPI),
   mobileMetrics:normalizeMetrics(storage.get('sala_metrics_mobile_v61',DEFAULT_MOBILE_KPI),DEFAULT_MOBILE_KPI),
   components:normalizeComponents(storage.get('sala_components_desktop_v61',DEFAULT_COMPONENTS),DEFAULT_COMPONENTS),
-  mobileComponents:normalizeComponents(storage.get('sala_components_mobile_v61',DEFAULT_MOBILE_COMPONENTS),DEFAULT_MOBILE_COMPONENTS),
+  mobileComponents:mobileSelection(normalizeComponents(storage.get('sala_components_mobile_v61',DEFAULT_MOBILE_COMPONENTS),DEFAULT_MOBILE_COMPONENTS),storage.get('sala_mobile_layout',null)),
   targets:storage.get('sala_targets_v61',{})||{}, kpiSection:'avance', pumpingDate:'',
   hidden:storage.get('sala_wells_hidden_v1',{}),
   autoScroll:storage.get('sala_scroll_v1',true),
@@ -55,7 +59,7 @@ const state={
 };
 
 if(requestedMetrics.length && state.view!=='pozos') {if(state.view==='movil')state.mobileMetrics=requestedMetrics;else state.metrics=requestedMetrics;}
-if(params.has('componentes')&&state.view!=='pozos'){const ids=normalizeComponents((params.get('componentes')||'').split(','),[]);if(state.view==='movil')state.mobileComponents=ids;else state.components=ids;}
+if(params.has('componentes')&&state.view!=='pozos'){const ids=normalizeComponents((params.get('componentes')||'').split(','),[]);if(state.view==='movil')state.mobileComponents=mobileSelection(ids,params.get('vm'));else state.components=ids;}
 // Excel representa fechas locales sin zona. Trabajamos con reloj argentino en UTC ficticio,
 // de manera compatible con el parser operativo original.
 const AR_ZONE='America/Argentina/Buenos_Aires', DAY_MS=86400000;
@@ -532,6 +536,8 @@ function urlForCurrent(){
   if(state.view==='kpi'||state.view==='movil'){url.searchParams.set('metricas',currentMetrics().join(','));url.searchParams.set('componentes',currentComponents().join(','));}
   else {url.searchParams.delete('metricas');url.searchParams.delete('componentes');}
   url.searchParams.delete('modo');
+  if(state.view==='movil')url.searchParams.set('vm','2');
+  else url.searchParams.delete('vm');
   return url.toString();
 }
 function updateAddress(replace=false){
@@ -609,7 +615,7 @@ function saveSettings(){
   }
   state.metrics=ms;state.mobileMetrics=mobileMs;state.hidden=hidden;
   state.components=configuredMetrics('desktopComponentSettings');state.mobileComponents=configuredMetrics('mobileComponentSettings');
-  storage.set('sala_components_desktop_v61',state.components);storage.set('sala_components_mobile_v61',state.mobileComponents);
+  storage.set('sala_components_desktop_v61',state.components);storage.set('sala_components_mobile_v61',state.mobileComponents);storage.set('sala_mobile_layout',2);
   state.autoScroll=document.getElementById('autoScrollToggle').checked;
   storage.set('sala_metrics_desktop_v61',ms);storage.set('sala_metrics_mobile_v61',mobileMs);storage.set('sala_wells_hidden_v1',hidden);storage.set('sala_scroll_v1',state.autoScroll);
   document.getElementById('settingsDialog').close();
@@ -743,7 +749,7 @@ function init(){
     state.yard=frontParam(p);
     const ids=(p.get('metricas')||'').split(',').filter(id=>KPI_CATALOG.some(k=>k.id===id));
     if(ids.length){if(state.view==='movil')state.mobileMetrics=ids;else if(state.view==='kpi')state.metrics=ids;}
-    if(p.has('componentes')){const c=normalizeComponents((p.get('componentes')||'').split(','),[]);if(state.view==='movil')state.mobileComponents=c;else if(state.view==='kpi')state.components=c;}
+    if(p.has('componentes')){const c=normalizeComponents((p.get('componentes')||'').split(','),[]);if(state.view==='movil')state.mobileComponents=mobileSelection(c,p.get('vm'));else if(state.view==='kpi')state.components=c;}
     render();
   });
   updateAddress(true);
