@@ -1,4 +1,4 @@
-/* Sala / OPS v6.3.6, base operativa v6.1. HTML/CSS/JS nativo, sin frameworks ni dependencias CDN.
+/* Sala / OPS v6.3.8, base operativa v6.1. HTML/CSS/JS nativo, sin frameworks ni dependencias CDN.
  * En web, lee cada 10 segundos data-frente-1.json y data-frente-2.json.
  * Contrato: cada archivo tiene {id, lastUpdate, items:[...]}.
  * Cada items[] contiene formato compatible con la salida original del Excel:
@@ -342,28 +342,17 @@ function padStageChart(stats){
   });
   const visible=i=>i!==2||sums[2]>0;
   const keys=['zipper','simulfrac','unknown','remaining'];
-  const left=63, unit=263/max, bottom=9+rows.length*26;
-  const step=[1,2,5,10,15,20,25,50,100].find(n=>n>=max/4)||Math.ceil(max/4);
-  let grid='';
-  for(let t=0;t<=max;t+=step){
-    const x=left+t*unit;
-    grid+='<line class="chart-grid" x1="'+x+'" x2="'+x+'" y1="7" y2="'+bottom+'"/><text class="chart-axis" text-anchor="middle" x="'+x+'" y="'+(bottom+13)+'">'+t+'</text>';
-  }
-  const bars=rows.map(({w,nums},i)=>{
-    const y=22+i*26;
+  const pct=n=>100*n/max+'%';
+  const step=[1,2,5,10,15,20,25,50,100].find(n=>n>=max/5)||Math.ceil(max/5);
+  let axis='';
+  for(let t=0;t<=max;t+=step)axis+='<span style="left:'+pct(t)+'">'+t+'</span>';
+  const bars=rows.map(({w,nums})=>{
     const desc=labels.map((l,k)=>visible(k)?l+' '+nums[k]:'').filter(Boolean).join(' · ');
-    let x=left;
-    const parts=nums.map((n,k)=>{
-      if(!n)return '';
-      const width=n*unit,start=x;
-      x+=width;
-      const label=width>=String(n).length*5.6+1?'<text class="chart-segment-number" text-anchor="middle" x="'+(start+width/2)+'" y="'+(y+3)+'">'+n+'</text>':'';
-      return '<rect class="chart-bar-'+keys[k]+'" x="'+start+'" y="'+(y-8)+'" width="'+width+'" height="16"/>'+label;
-    }).join('');
-    return '<g><title>'+esc(w.name)+' · '+desc+' · Plan '+w.plan+'</title><text class="chart-axis" x="57" y="'+(y+3)+'" text-anchor="end">'+esc(w.name)+'</text>'+parts+'<text class="chart-number" x="'+(x+4)+'" y="'+(y+3)+'">'+w.plan+'</text></g>';
+    const parts=nums.map((n,k)=>n?'<div class="pad-seg chart-bar-'+keys[k]+'" style="width:'+pct(n)+'"><span class="d'+String(n).length+'">'+fmtN(n)+'</span></div>':'').join('');
+    return '<div class="pad-row"><div class="pad-name">'+esc(w.name)+'</div><div class="pad-track" role="img" aria-label="'+desc+' · Plan '+w.plan+'" title="'+desc+' · Plan '+w.plan+'">'+parts+'<strong style="left:'+pct(w.plan)+'">'+fmtN(w.plan)+'</strong></div></div>';
   }).join('');
   const legend=labels.map((l,i)=>visible(i)?'<span><i class="chart-key '+keys[i]+'"></i> '+l+' · '+fmtN(sums[i])+'</span>':'').join('');
-  return '<p class="muted small">Acumulado del PAD · '+fmtN(stats.done)+' de '+fmtN(stats.planned)+' etapas ejecutadas</p><div class="weekly-chart pad-plot"><svg viewBox="0 0 350 '+(bottom+27)+'" role="img" aria-label="Etapas acumuladas por pozo">'+grid+bars+'</svg><div class="chart-legend">'+legend+'</div><p class="muted small">El número al final de cada barra indica las etapas programadas del pozo.</p></div>';
+  return '<p class="muted small">Acumulado del PAD · '+fmtN(stats.done)+' de '+fmtN(stats.planned)+' etapas ejecutadas</p><div class="pad-plot"><div class="pad-body">'+bars+'<div class="pad-axis">'+axis+'</div></div><div class="chart-legend">'+legend+'</div><p class="muted small">El número al final de cada barra indica las etapas programadas del pozo.</p></div>';
 }
 
 function compactWellList(stats){
