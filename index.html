@@ -6,10 +6,10 @@
   <meta name="theme-color" content="#0a1222">
   <meta name="description" content="Visualizador de pozos y KPIs de la Sala de Monitoreo de Completaciones">
   <title>Sala | Estado de pozos</title>
-  <link rel="stylesheet" href="styles.css?v=6.3.10">
+  <link rel="stylesheet" href="styles.css?v=6.3.11">
 <style>
 .pad-plot{container-type:inline-size;font-variant-numeric:tabular-nums}
-.pad-body{--name:112px;--end:44px;font-size:13px;margin:18px 0 8px}
+.pad-body{--name:140px;--end:44px;font-size:13px;margin:18px 0 8px}
 .pad-row{display:grid;grid-template-columns:var(--name) minmax(0,1fr);align-items:center;padding-right:var(--end);margin-bottom:12px}
 .pad-name{overflow-wrap:anywhere;padding-right:12px;font-weight:600}
 .pad-track{position:relative;display:flex;align-items:center;height:26px}
@@ -22,7 +22,7 @@
 @container (max-width:10px){.pad-seg span{visibility:hidden}}
 @container (max-width:18px){.pad-seg .d2{visibility:hidden}}
 @container (max-width:26px){.pad-seg .d3{visibility:hidden}}
-@container (max-width:850px){.pad-body{--name:94px;--end:36px;font-size:12px}.pad-track{height:22px}.pad-seg{font-size:11px}}
+@container (max-width:850px){.pad-body{--name:128px;--end:36px;font-size:12px}.pad-track{height:22px}.pad-seg{font-size:11px}}
 @container (max-width:510px){.pad-body{--name:0px}.pad-name{grid-column:1/-1;margin-bottom:4px}.pad-track{grid-column:2;height:18px}.pad-row{margin-bottom:14px}}
 </style>
 </head>
@@ -38,7 +38,7 @@
       </nav>
       <div class="side-section-label" style="margin-top:28px">FRENTES</div>
       <div id="yardNav" class="yard-nav"></div>
-      <div class="side-bottom"><div class="status-light"><span class="live-dot" id="sideDot"></span><span id="sideStatus">Consultando JSON</span></div><small>En la web: consulta JSON cada 10 s</small><small class="side-version">VERSIÓN 6.3.10 · CONTROL DE SALA</small></div>
+      <div class="side-bottom"><div class="status-light"><span class="live-dot" id="sideDot"></span><span id="sideStatus">Consultando JSON</span></div><small>En la web: consulta JSON cada 10 s</small><small class="side-version">VERSIÓN 6.3.11 · CONTROL DE SALA</small></div>
     </aside>
     <div class="main-column">
       <header class="topbar">
@@ -82,6 +82,6 @@
   <div id="toast" role="status" aria-live="polite" class="toast" hidden></div>
   <input id="jsonFileInput" type="file" accept=".json,application/json" hidden>
   <script src="datos_locales.js" defer></script>
-  <script src="app.js?v=6.3.10" defer></script>
+  <script src="app.js?v=6.3.11" defer></script>
 </body>
 </html>

@@ -1,4 +1,4 @@
-/* Sala / OPS v6.3.10, base operativa v6.1. HTML/CSS/JS nativo, sin frameworks ni dependencias CDN.
+/* Sala / OPS v6.3.11, base operativa v6.1. HTML/CSS/JS nativo, sin frameworks ni dependencias CDN.
  * En web, lee cada 10 segundos data-frente-1.json y data-frente-2.json.
  * Contrato: cada archivo tiene {id, lastUpdate, items:[...]}.
  * Cada items[] contiene formato compatible con la salida original del Excel:
@@ -354,7 +354,9 @@ function padStageChart(stats){
   const bars=rows.map(({w,nums})=>{
     const desc=labels.map((l,k)=>visible(k)?l+' '+nums[k]:'').filter(Boolean).join(' · ');
     const parts=nums.map((n,k)=>n?'<div class="pad-seg chart-bar-'+keys[k]+'" style="width:'+pct(n)+'"><span class="d'+String(n).length+'">'+fmtN(n)+'</span></div>':'').join('');
-    return '<div class="pad-row"><div class="pad-name">'+esc(w.name)+'</div><div class="pad-track" role="img" aria-label="'+desc+' · Plan '+w.plan+'" title="'+desc+' · Plan '+w.plan+'">'+parts+'<strong style="left:'+pct(w.plan)+'">'+fmtN(w.plan)+'</strong></div></div>';
+    const level=(w.desc||'').replace(/^\s*(?:\(h\)\s*)?[-–—·:|\s]*/i,'').trim();
+    const label=level ? w.name+' · '+level : w.name;
+    return '<div class="pad-row"><div class="pad-name">'+esc(label)+'</div><div class="pad-track" role="img" aria-label="'+desc+' · Plan '+w.plan+'" title="'+desc+' · Plan '+w.plan+'">'+parts+'<strong style="left:'+pct(w.plan)+'">'+fmtN(w.plan)+'</strong></div></div>';
   }).join('');
   const legend=labels.map((l,i)=>visible(i)?'<span><i class="chart-key '+keys[i]+'"></i> '+l+' · '+fmtN(sums[i])+'</span>':'').join('');
   return '<p class="muted small">Acumulado del PAD · '+fmtN(stats.done)+' de '+fmtN(stats.planned)+' etapas ejecutadas</p><div class="pad-plot"><div class="pad-body">'+bars+'<div class="pad-axis">'+axis+'</div></div><div class="chart-legend">'+legend+'</div><p class="muted small">El número al final de cada barra indica las etapas programadas del pozo.</p></div>';
