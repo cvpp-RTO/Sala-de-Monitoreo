@@ -1,4 +1,4 @@
-/* Sala / OPS v6.3.11, base operativa v6.1. HTML/CSS/JS nativo, sin frameworks ni dependencias CDN.
+/* Sala / OPS v6.3.12, base operativa v6.1. HTML/CSS/JS nativo, sin frameworks ni dependencias CDN.
  * En web, lee cada 10 segundos data-frente-1.json y data-frente-2.json.
  * Contrato: cada archivo tiene {id, lastUpdate, items:[...]}.
  * Cada items[] contiene formato compatible con la salida original del Excel:
@@ -18,7 +18,7 @@ const KPI_CATALOG = [
 ];
 const DEFAULT_KPI = ['planned','done','pending','yesterday','today','velocity7','progress','remainingDays','forecast'];
 const DEFAULT_MOBILE_KPI = ['progress','planned','done','pending','yesterday','today','velocity7','remainingDays','forecast'];
-const COMPONENTS=[{id:'weekly',label:'Gráfico de etapas · 7 días'},{id:'wells',label:'Etapas ejecutadas vs. plan por pozo'},{id:'simulation',label:'Simulador de finalización'},{id:'sensitivity',label:'Tabla de sensibilidad de fechas'}];
+const COMPONENTS=[{id:'weekly',label:'Etapas por día · 7 días o PAD completo'},{id:'wells',label:'Etapas ejecutadas vs. plan por pozo'},{id:'simulation',label:'Simulador de finalización'},{id:'sensitivity',label:'Tabla de sensibilidad de fechas'}];
 const DEFAULT_COMPONENTS=['weekly','wells','simulation','sensitivity'];
 const DEFAULT_MOBILE_COMPONENTS=DEFAULT_COMPONENTS.slice();
 // Solo actualizar la selección predeterminada anterior. Respetar listas personalizadas.
@@ -332,6 +332,145 @@ function dailyChart(stats){
     ${stats.velocity7===null?'':`<line x1="28" x2="344" y1="${y(stats.velocity7)}" y2="${y(stats.velocity7)}" class="chart-average"/>`}</svg>
     <div class="chart-legend"><span><i class="chart-key zipper"></i> Zipper</span><span><i class="chart-key simulfrac"></i> Simulfrac</span>${hasUnknown?'<span><i class="chart-key unknown"></i> Sin modalidad</span>':''}<span><i class="chart-key avg"></i> Promedio: ${fmtDec(stats.velocity7)} e/d</span></div><p class="muted small">Total físico por día. Ayer y los seis días anteriores. — = cobertura no confirmada.${hasUnknown?' Gris: etapas realizadas sin modalidad válida.':''}</p></div>`;
 }
+// Período independiente del cálculo de los KPI. Un estado por frente y PAD.
+const chartOptions=new Map();
+let plotObserver;
+function padHistory(stats){
+  const start=stats.events.reduce((first,e)=>Math.min(first,+e.date),Infinity);
+  if(!Number.isFinite(start))return {rows:[],avg:null};
+  const first=new Date(dayKey(new Date(start))+'T00:00:00Z');
+  const today=new Date(dayKey(stats.now)+'T00:00:00Z');
+  const rows=Array.from({length:Math.max(0,(today-first)/86400000)},(_,i)=>({
+    date:addDays(first,i),count:0,zipper:0,simulfrac:0,unknown:0
+  }));
+  for(const e of stats.events){
+    const row=rows[Math.floor((e.date-first)/86400000)];
+    if(row){row.count++;row[e.mode==='zipper'||e.mode==='simulfrac'?e.mode:'unknown']++;}
+  }
+  // Un día se cierra cuando la publicación alcanza el día siguiente.
+  const published=Date.parse(stats.active[0]?.lastUpdate||'');
+  const through=Number.isFinite(published)&&published<=Date.now()+120000?argentinaWall(new Date(published)):stats.lastFrac;
+  const end=dayKey(through);
+  for(const row of rows)if(dayKey(row.date)>=end)row.count=null;
+  const avg=rows.length&&!stats.invalid&&rows.every(r=>r.count!==null)?rows.reduce((a,r)=>a+r.count,0)/rows.length:null;
+  return {rows,avg};
+}
+function dailyPanel(stats){
+  const key=JSON.stringify([state.yard,stats.active[0]?.operation?.pad]);
+  if(!chartOptions.has(key))chartOptions.set(key,{full:false,fit:false,left:null});
+  const opt=chartOptions.get(key);
+  return {key,opt,stats};
+}
+let currentDaily;
+function dailyMarkup(panel){
+  const {stats,opt}=panel;
+  const history=panel.history=opt.full?padHistory(stats):null;
+  const rows=history?.rows;
+  const subtitle=!opt.full?'Ventana móvil de 7 días calendario completos':rows.length?
+    'PAD completo · '+dateLabel(rows[0].date)+' al '+dateLabel(rows.at(-1).date)+' · '+rows.length+(rows.length===1?' día':' días'):'PAD completo · Sin días cerrados desde la primera etapa';
+  return `<div class="day-head"><h3>Etapas por día</h3><div class="day-tools">
+    <label><input type="checkbox" data-days="full" ${opt.full?'checked':''}>Ver PAD completo</label>
+    ${opt.full?'<label><input type="checkbox" data-days="fit" '+(opt.fit?'checked':'')+'>Mostrar todos los días sin desplazar</label>':''}</div></div>
+    <p class="muted small">${subtitle}</p>${opt.full?historyMarkup(history):dailyChart(stats)}`;
+}
+function historyMarkup({rows,avg}){
+  if(!rows.length)return '';
+  const unknown=rows.some(r=>r.count!==null&&r.unknown);
+  return `<div class="weekly-chart pad-days">
+    <div class="days-frame"><div class="days-axis"></div><div class="days-window"></div></div>
+    <input class="days-slider" type="range" aria-label="Desplazar fechas del PAD" min="0" hidden>
+    <div class="chart-legend"><span><i class="chart-key zipper"></i> Zipper</span><span><i class="chart-key simulfrac"></i> Simulfrac</span>${unknown?'<span><i class="chart-key unknown"></i> Sin modalidad</span>':''}
+    <span><i class="chart-key avg"></i> Promedio del PAD: ${avg===null?'—':fmtDec(avg)+' e/d'}</span></div>
+    <div class="small muted days-info" aria-live="polite">${avg===null?'Promedio no disponible. Revisá la cobertura y los datos. — = cobertura no confirmada.':'Total físico por día hasta ayer. Seleccioná una barra para ver el detalle.'}</div></div>`;
+}
+function dayInfo(r){
+  return dateLabel(r.date)+' · '+(r.count===null?'Cobertura no confirmada':r.count+' etapas · Zipper: '+r.zipper+' · Simulfrac: '+r.simulfrac+(r.unknown?' · Sin modalidad: '+r.unknown:''));
+}
+function historySvg({rows,avg},width,fit){
+  const scale=Math.min(1.86,Math.max(1.12,(width+40)/350));
+  const height=Math.round(166*scale);
+  const span=width/scale, step=fit?span/rows.length:Math.max(43,span/rows.length);
+  const w=Math.min(28,step*.65), length=Math.max(span,step*rows.length);
+  const max=Math.max(4,Math.ceil(rows.reduce((a,r)=>Math.max(a,r.count||0),0)/4)*4);
+  const y=n=>136-n/max*112;
+  const text=(x,y,v,cls,anchor='middle')=>`<text x="${x}" y="${y}" text-anchor="${anchor}" class="${cls}">${v}</text>`;
+  const line=(n,cls)=>`<line x1="0" x2="${length}" y1="${y(n)}" y2="${y(n)}" class="${cls}"/>`;
+  let axis='',plot='';
+  for(let i=0;i<5;i++){
+    const n=i*max/4;
+    axis+=text(23,y(n)+4,n,'chart-axis','end');
+    plot+=line(n,'chart-grid');
+  }
+  let lastLabel=-Infinity;
+  rows.forEach((r,i)=>{
+    const x=(i+.5)*step;
+    plot+='<g data-day="'+i+'"><title>'+esc(dayInfo(r))+'</title>';
+    let sum=0;
+    if(r.count===0)plot+=`<rect x="${x-w/2}" y="135" width="${w}" height="1" class="chart-zero"/>`;
+    if(r.count!==null)for(const mode of ['zipper','simulfrac','unknown']){
+      const n=r[mode];if(!n)continue;
+      const base=y(sum); sum+=n;
+      const top=y(sum),h=base-top;
+      plot+=`<rect x="${x-w/2}" y="${top}" width="${w}" height="${h}" class="chart-bar-${mode}"/>`;
+      if(h>=11&&w>=String(n).length*6+2)plot+=text(x,top+h/2+3,n,'chart-segment-number');
+    }
+    if(step>=17)plot+=text(x,r.count===null?127:y(r.count)-5,r.count??'—','chart-number');
+    const labelX=Math.max(14,Math.min(length-14,x));
+    if(labelX-lastLabel>=32){
+      lastLabel=labelX;
+      const k=dayKey(r.date);
+      plot+=text(labelX,153,k.slice(8)+'/'+k.slice(5,7),'chart-axis');
+    }
+    plot+=`<rect x="${i*step}" y="0" width="${step}" height="162" fill="transparent"/></g>`;
+  });
+  if(avg!==null)plot+=line(avg,'chart-average');
+  const svg=(size,body,label)=>`<svg style="width:${size}px;height:${height}px" width="${size}" height="${height}" viewBox="0 0 ${size/scale} 166" preserveAspectRatio="none" ${label}>${body}</svg>`;
+  return {axis:svg(28*scale,axis,'aria-hidden="true"'),plot:svg(fit?width:Math.round(length*scale),plot,'role="img" aria-label="Etapas diarias del PAD"')};
+}
+function mountDaily(){
+  plotObserver?.disconnect();
+  const root=document.getElementById('dailyPanel');
+  if(!root)return;
+  const panel=currentDaily, {opt,history}=panel;
+  root.onchange=e=>{
+    const field=e.target.dataset.days;
+    if(field!=='fit'&&field!=='full')return;
+    opt[field]=e.target.checked;
+    root.innerHTML=dailyMarkup(panel);
+    mountDaily();
+    root.querySelector('[data-days="'+field+'"]').focus({preventScroll:true});
+  };
+  if(!history?.rows.length)return;
+  const win=root.querySelector('.days-window'), axis=root.querySelector('.days-axis'), slider=root.querySelector('.days-slider');
+  const info=root.querySelector('.days-info');
+  let lastWidth=0;
+  function draw(){
+    const width=win.clientWidth;
+    if(!width||width===lastWidth)return;
+    lastWidth=width;
+    const svg=historySvg(history,width,opt.fit);
+    axis.innerHTML=svg.axis;
+    win.innerHTML=svg.plot;
+    const limit=Math.max(0,win.scrollWidth-width);
+    slider.hidden=opt.fit||!limit;
+    slider.max=limit;
+    win.scrollLeft=opt.fit?0:Math.min(limit,opt.left??limit);
+    slider.value=win.scrollLeft;
+  }
+  win.onscroll=()=>{
+    if(slider.hidden)return;
+    slider.value=win.scrollLeft;
+    opt.left=win.scrollLeft>=Number(slider.max)-1?null:Math.max(0,win.scrollLeft);
+  };
+  slider.oninput=()=>{win.scrollLeft=Number(slider.value);win.onscroll();};
+  win.onclick=e=>{const g=e.target.closest('[data-day]');if(g)info.textContent=dayInfo(history.rows[g.dataset.day]);};
+  draw();
+  if(typeof ResizeObserver!=='undefined'){
+    plotObserver=new ResizeObserver(draw);
+    plotObserver.observe(win);
+  }
+}
+
 function padStageChart(stats){
   const wellNumber=w=>Number(w.name.match(/\d+/)?.[0] ?? Infinity);
   const wells=stats.allWells.slice().sort((a,b)=>wellNumber(a)-wellNumber(b));
@@ -480,7 +619,10 @@ function renderKpi(){
   // Si el KPI requerido es visible, el selector de fecha sigue disponible aunque se oculte su panel.
   if((currentMetrics().includes('required')||ordered.includes('sensitivity'))&&!ordered.includes('simulation'))ordered.unshift('targetOnly');
   for(const id of ordered){
-    if(id==='weekly')html+=`<section class="section"><article class="panel"><h3>Etapas por día</h3><p class="muted small">Ventana móvil de 7 días calendario completos</p>${dailyChart(stats)}</article></section>`;
+    if(id==='weekly'){
+      currentDaily=dailyPanel(stats);
+      html+='<section class="section"><article id="dailyPanel" class="panel">'+dailyMarkup(currentDaily)+'</article></section>';
+    }
     if(id==='wells')html+=`<section class="section"><article class="panel"><h3>Etapas ejecutadas vs. plan por pozo</h3>${padStageChart(stats)}</article></section>`;
     if(id==='targetOnly')html+=`<section class="section scenario-grid">${stats.active.map(y=>`<article class="panel"><h3>Fecha objetivo · ${esc(y.nombre)}</h3><div class="target-controls"><label for="target-${esc(y.id)}">Escenario individual</label><input type="date" id="target-${esc(y.id)}" data-target-input="${esc(y.id)}" min="${dayKey(stats.now)}" value="${esc(getTarget(y))}"><button type="button" class="btn subtle" data-target-clear="${esc(y.id)}">Limpiar</button></div></article>`).join('')}</section>`;
     if(id==='simulation')html+=`<section class="section scenario-grid">${stats.active.map(y=>simulationPanel(y,kpiStats([y],stats.now))).join('')||'<article class="panel muted">Simulador: sin etapas programadas.</article>'}</section>`;
@@ -524,6 +666,7 @@ function render(){
     return;
   }
   main.innerHTML=state.view==='pozos'?renderPozos():renderKpi();
+  mountDaily();
   if(state.view==='pozos'&&state.autoScroll){
     requestAnimationFrame(()=>document.querySelectorAll('.table-scroll').forEach(sc=>{
       const last=sc.querySelector('tr.last-filled');
@@ -641,7 +784,7 @@ function receiveData(data, mode){
     render();
   }else {state.model=data.yacimientos.map(parseYard);updateStatus();refreshKpiClock();}
 }
-function refreshKpiClock(){if(state.raw&&state.view!=='pozos'&&!document.activeElement?.matches('input[type="date"]')&&!document.getElementById('settingsDialog').open){document.getElementById('mainContent').innerHTML=renderKpi();}}
+function refreshKpiClock(){if(state.raw&&state.view!=='pozos'&&!document.activeElement?.matches('input[type="date"]')&&!document.getElementById('settingsDialog').open){document.getElementById('mainContent').innerHTML=renderKpi();mountDaily();}}
 async function importLocalJson(file){
   try{
     if(!file)return;
