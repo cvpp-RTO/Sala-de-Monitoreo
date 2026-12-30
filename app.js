@@ -1,4 +1,4 @@
-/* Sala / OPS v6.3.12, base operativa v6.1. HTML/CSS/JS nativo, sin frameworks ni dependencias CDN.
+/* Sala / OPS v6.3.18, base operativa v6.1. HTML/CSS/JS nativo, sin frameworks ni dependencias CDN.
  * En web, lee cada 10 segundos data-frente-1.json y data-frente-2.json.
  * Contrato: cada archivo tiene {id, lastUpdate, items:[...]}.
  * Cada items[] contiene formato compatible con la salida original del Excel:
@@ -616,6 +616,9 @@ function renderKpi(){
   }
   html+=renderMetricGrid(stats);
   const ordered=components.slice();
+  // Ubicar bombeo junto al avance acumulado; respetar las preferencias de los otros paneles.
+  const pumpAfter=ordered.includes('wells')?'wells':ordered.includes('weekly')?'weekly':null;
+  if(!pumpAfter)html+=pumpPanel(selected[0],stats.now);
   // Si el KPI requerido es visible, el selector de fecha sigue disponible aunque se oculte su panel.
   if((currentMetrics().includes('required')||ordered.includes('sensitivity'))&&!ordered.includes('simulation'))ordered.unshift('targetOnly');
   for(const id of ordered){
@@ -624,6 +627,7 @@ function renderKpi(){
       html+='<section class="section"><article id="dailyPanel" class="panel">'+dailyMarkup(currentDaily)+'</article></section>';
     }
     if(id==='wells')html+=`<section class="section"><article class="panel"><h3>Etapas ejecutadas vs. plan por pozo</h3>${padStageChart(stats)}</article></section>`;
+    if(id===pumpAfter)html+=pumpPanel(selected[0],stats.now);
     if(id==='targetOnly')html+=`<section class="section scenario-grid">${stats.active.map(y=>`<article class="panel"><h3>Fecha objetivo · ${esc(y.nombre)}</h3><div class="target-controls"><label for="target-${esc(y.id)}">Escenario individual</label><input type="date" id="target-${esc(y.id)}" data-target-input="${esc(y.id)}" min="${dayKey(stats.now)}" value="${esc(getTarget(y))}"><button type="button" class="btn subtle" data-target-clear="${esc(y.id)}">Limpiar</button></div></article>`).join('')}</section>`;
     if(id==='simulation')html+=`<section class="section scenario-grid">${stats.active.map(y=>simulationPanel(y,kpiStats([y],stats.now))).join('')||'<article class="panel muted">Simulador: sin etapas programadas.</article>'}</section>`;
     if(id==='sensitivity')html+=`<section class="section scenario-grid">${stats.active.map(y=>simulationPanel(y,kpiStats([y],stats.now),false,true)).join('')}</section>`;
@@ -666,7 +670,7 @@ function render(){
     return;
   }
   main.innerHTML=state.view==='pozos'?renderPozos():renderKpi();
-  mountDaily();
+  mountDaily();mountPump();
   if(state.view==='pozos'&&state.autoScroll){
     requestAnimationFrame(()=>document.querySelectorAll('.table-scroll').forEach(sc=>{
       const last=sc.querySelector('tr.last-filled');
@@ -784,7 +788,7 @@ function receiveData(data, mode){
     render();
   }else {state.model=data.yacimientos.map(parseYard);updateStatus();refreshKpiClock();}
 }
-function refreshKpiClock(){if(state.raw&&state.view!=='pozos'&&!document.activeElement?.matches('input[type="date"]')&&!document.getElementById('settingsDialog').open){document.getElementById('mainContent').innerHTML=renderKpi();mountDaily();}}
+function refreshKpiClock(){if(state.raw&&state.view!=='pozos'&&!document.activeElement?.matches('input[type="date"]')&&!document.getElementById('settingsDialog').open){document.getElementById('mainContent').innerHTML=renderKpi();mountDaily();mountPump();}}
 async function importLocalJson(file){
   try{
     if(!file)return;
@@ -1034,4 +1038,169 @@ function pumpingChart(yards,date){
   const rows=days.map(d=>({date:d,...pumpingStats(yards,d)}));
   const max=Math.max(24,...rows.filter(r=>r.ok).map(r=>r.available));
   return `<article class="panel"><h3>Horas de bombeo · últimos 7 días cerrados</h3><p class="muted small">Horas calendario por código; línea de horas reconocidas. Los días faltantes no equivalen a cero.</p><div class="weekly-chart"><svg viewBox="0 0 380 190" role="img" aria-label="Horas calendario y reconocidas por día">${[0,0.25,0.5,0.75,1].map(f=>`<line x1="30" y1="${155-f*130}" x2="374" y2="${155-f*130}" class="chart-grid"/><text x="25" y="${158-f*130}" text-anchor="end" class="chart-axis">${fmtN(max*f)}</text>`).join('')}${rows.map((r,i)=>{const x=40+i*48;if(!r.ok)return `<text x="${x+13}" y="148" text-anchor="middle" class="chart-number">—</text><text x="${x+13}" y="172" text-anchor="middle" class="chart-axis">${r.date.slice(8)}/${r.date.slice(5,7)}</text>`;let cum=0;return [['s','#168b9a'],['zb','#da9c3a'],['zt','#5085c9'],['zp','#8b79b3']].map(([k,c])=>{const h=r[k]/max*130;cum+=h;return `<rect x="${x}" y="${155-cum}" width="26" height="${h}" fill="${c}"/>`;}).join('')+`<line x1="${x-2}" x2="${x+28}" y1="${155-r.rec/max*130}" y2="${155-r.rec/max*130}" stroke="currentColor" stroke-width="2"/><text x="${x+13}" y="172" text-anchor="middle" class="chart-axis">${r.date.slice(8)}/${r.date.slice(5,7)}</text>`;}).join('')}</svg></div><div class="chart-legend">${[['Simulfrac','#168b9a'],['Zipper Bundle','#da9c3a'],['Zipper Terceros / Pozo','#5085c9'],['Zipper planificado','#8b79b3']].map(([n,c])=>`<span><i class="chart-key" style="background:${c}"></i>${n}</span>`).join('')}<span>— horas reconocidas</span></div></article>`;
+}
+
+// Frente 2 · utilizar los totales diarios de Power Query sin recalcular Simulfrac.
+const pumpPrefs=new Map();
+let pumpObserver, pumpRequest=null, pumpCache=null, pumpTime=0;
+function pumpNumber(v){
+  const t=String(v??'').trim();
+  return /^\d+(?:[.,]\d+)?$/.test(t)?Number(t.replace(',','.')):NaN;
+}
+function pumpPad(p){return String(p??'').trim().toUpperCase().replace(/^PAD\s+/,'');}
+const pumpParts=[
+  ['HsSimulfrac','Simulfrac','#158779','#fff'],
+  ['HsZipper','Zipper','#528fce','#fff'],
+  ['NPT_set_identificado','NPT total','#cb4852','#fff'],
+  ['HsComplementarias','Sin bombeo · complementarias','#aab4c0','#192b40'],
+  ['HsSinClasificar','Sin clasificar','#e4e9f1','#25354d']
+];
+function pumpSeries(b,pad,today,full){
+  if(!b||b.id!=='frente-2'||!Array.isArray(b.items)||b.schemaVersion!==2)return {error:'Sin datos de Bombeo_Diario para el Frente 2.'};
+  if(!pumpPad(pad)||pumpPad(b.pad)!==pumpPad(pad))return {error:'El PAD de bombeo no coincide con el PAD activo.'};
+  const map=new Map();
+  for(const row of b.items){
+    const d=dayFromExcel(row?.Fecha);
+    if(!d||d>=today)continue;
+    const key=dayKey(d), hours=pumpParts.map(([k])=>pumpNumber(row[k]));
+    const sum=hours.reduce((a,v)=>a+v,0),total=pumpNumber(row.HsPeriodo);
+    const status=String(row.EstadoBalance??'').trim().toLowerCase();
+    const reason=map.has(key)?'Fecha duplicada':status==='parcial'||total<23.999999?'Día parcial':
+      !Number.isFinite(sum+total)||Math.abs(total-24)>.000001||Math.abs(sum-total)>.00001?'Revisar el balance de horas':'';
+    map.set(key,{hours,cal:hours[0]+hours[1],reason,review:status==='revisar'||hours[4]>.000001});
+  }
+  if(!map.size)return {error:'Sin días anteriores a hoy en Bombeo_Diario.'};
+  const first=full?dayFromExcel([...map.keys()].sort()[0]):addDays(today,-7);
+  const rows=Array.from({length:Math.round((today-first)/DAY_MS)},(_,i)=>{
+    const date=addDays(first,i);
+    return {date,...(map.get(dayKey(date))||{reason:'Sin dato'})};
+  });
+  return {rows,stamp:b.lastUpdate};
+}
+function partText(r,i){return fmtDec(r.hours[i]);}
+function pumpDetails(r){
+  if(r.reason)return dateLabel(r.date)+' · '+r.reason;
+  return dateLabel(r.date)+' · Bombeo '+fmtDec(r.cal)+' h · '+pumpParts.map(([,name],i)=>r.hours[i]>0.000001?name+' '+partText(r,i):'').filter(Boolean).join(' · ')+(r.review?' · Balance en revisión':'');
+}
+// Medir en píxeles de pantalla y reservar márgenes dentro de cada segmento.
+let pumpMeasure;
+function pumpLabelWidth(line){
+  if(pumpMeasure===undefined){
+    pumpMeasure=document.createElement?.('canvas')?.getContext('2d')||null;
+    if(pumpMeasure)pumpMeasure.font='700 100px Inter,system-ui,sans-serif';
+  }
+  return pumpMeasure?pumpMeasure.measureText(line).width/100:
+    [...line].reduce((n,c)=>n+(c===','?.32:c==='%'?.95:'() '.includes(c)?.41:.67),0);
+}
+function pumpFitLabel(r,j,a,top,bw,height,scale){
+  const widthPx=bw*scale-3,heightPx=height*scale-2;
+  const hours=partText(r,j),width=pumpLabelWidth(hours),center=top+height/2;
+  let size=Math.min(13.5,widthPx/width,heightPx/1.12);
+  const vertical=size<9;
+  if(vertical)size=Math.min(13.5,heightPx/width,widthPx/1.12);
+  if(size<9)return '';
+  const font=size/scale;
+  const rotate=vertical?' transform="rotate(-90 '+a+' '+center+')"':'';
+  return `<text x="${a}" y="${center+.34*font}" text-anchor="middle" font-size="${font}" font-weight="700" fill="${pumpParts[j][3]}" textLength="${font*width}" lengthAdjust="spacingAndGlyphs"${rotate}>${hours}</text>`;
+}
+function pumpPlot(rows,width,fit,weekly){
+  const scale=weekly?Math.min(1.86,width/322):Math.min(1.86,Math.max(1.12,width/322));
+  const step=fit?width/scale/rows.length:Math.max(52,width/scale/rows.length);
+  const px=fit?width:Math.round(step*rows.length*scale),w=px/scale;
+  const y=h=>136-120*h/24,x=i=>(i+.5)*step,bw=Math.min(54,step*.83);
+  const label=(a,b,t,cl='chart-axis')=>`<text x="${a}" y="${b}" text-anchor="middle" class="${cl}">${t}</text>`;
+  let axis='',plot='',last=-100;
+  for(const h of [0,6,12,18,24]){
+    axis+=label(16,y(h)+3,h);
+    plot+=`<line x1="0" x2="${w}" y1="${y(h)}" y2="${y(h)}" class="chart-grid"/>`;
+  }
+  rows.forEach((r,i)=>{
+    const a=x(i),key=dayKey(r.date);
+    plot+=`<g data-i="${i}" tabindex="0" aria-label="${esc(pumpDetails(r))}"><title>${esc(pumpDetails(r))}</title>`;
+    if(r.reason){if(step>=10)plot+=label(a,126,'—','chart-number');}
+    else{
+      let base=0;
+      r.hours.forEach((v,j)=>{
+        if(v<=.000001)return;
+        const top=y(base+v),height=y(base)-top;
+        base+=v;
+        plot+=`<rect x="${a-bw/2}" y="${top}" width="${bw}" height="${height}" fill="${pumpParts[j][2]}"/>`;
+        if(fit&&!weekly){
+          plot+=pumpFitLabel(r,j,a,top,bw,height,scale);
+        }else if(height>=9&&bw>=19){
+          plot+=`<text x="${a}" y="${top+height/2+2.5}" fill="${pumpParts[j][3]}" font-size="${bw<26?6.5:7.4}" font-weight="700" text-anchor="middle">${partText(r,j)}</text>`;
+        }
+      });
+    }
+    const dx=Math.min(w-14,Math.max(14,a));
+    if(dx-last>=32){plot+=label(dx,153,key.slice(8)+'/'+key.slice(5,7));last=dx;}
+    plot+=`<rect x="${i*step}" width="${step}" height="165" fill="transparent"/></g>`;
+  });
+  const svg=(size,s)=>`<svg style="width:${size}px;height:${Math.round(166*scale)}px" viewBox="0 0 ${size/scale} 166" preserveAspectRatio="none">${s}</svg>`;
+  return [svg(28*scale,axis),svg(px,plot)];
+}
+function pumpPanel(y,now){
+  if(y?.id!=='frente-2'||y.operation?.status==='inactive')return '';
+  return `<section class="section"><article class="panel" id="pumpBeta" data-pad="${esc(y.operation?.pad)}" data-today="${dayKey(now)}" data-readerror="${y.readError?'1':'0'}">
+  <div class="day-head"><h3>Horas de bombeo y NPT por día <span class="pump-badge">BETA · Datos en validación</span></h3><div class="day-tools"></div></div>
+  <div class="pump-content"><p class="muted small">Consultando el resumen diario…</p></div></article></section>`;
+}
+function drawPump(root,b){
+  pumpObserver?.disconnect();
+  const pad=root.dataset.pad,content=root.querySelector('.pump-content'),tools=root.querySelector('.day-tools');
+  if(!pumpPrefs.has(pad))pumpPrefs.set(pad,{full:false,fit:false,left:null});
+  const p=pumpPrefs.get(pad);
+  const series=pumpSeries(b,pad,dayFromExcel(root.dataset.today),p.full);
+  tools.innerHTML='';
+  if(series.error||root.dataset.readerror==='1'){
+    content.innerHTML='<p class="muted small">'+(root.dataset.readerror==='1'?'No se pudo confirmar el frente activo.':series.error)+'</p>';return;
+  }
+  const {rows,stamp}=series;
+  tools.innerHTML='<label><input type="checkbox" data-pump="full" '+(p.full?'checked':'')+'>Ver PAD completo</label>'+(p.full?'<label><input type="checkbox" data-pump="fit" '+(p.fit?'checked':'')+'>Mostrar todos los días sin desplazar</label>':'');
+  tools.onchange=e=>{
+    const k=e.target.dataset.pump;
+    if(k!=='fit'&&k!=='full')return;
+    p[k]=e.target.checked;drawPump(root,b);tools.querySelector('[data-pump="'+k+'"]').focus({preventScroll:true});
+  };
+  const period=p.full?'PAD completo · '+dateLabel(rows[0].date)+' al '+dateLabel(rows.at(-1).date):'Ventana móvil de 7 días calendario completos';
+  const published=Number.isFinite(Date.parse(stamp))?' · Publicación '+dateLabel(argentinaWall(new Date(stamp)),true):'';
+  const review=rows.filter(r=>r.review&&!r.reason).length;
+  content.innerHTML=`<p class="muted small">${period}${published}</p>
+  <div class="weekly-chart pad-days"><div class="days-frame ${p.full?'':'pump-week'}"><div class="days-axis"></div><div class="days-window" role="group" aria-label="Horas de bombeo y NPT por día"></div></div>
+  <input class="days-slider" type="range" min="0" aria-label="Recorrer días de bombeo" hidden>
+  <div class="chart-legend">${pumpParts.map(([,name,color],i)=>i===4&&!rows.some(r=>!r.reason&&r.hours[4]>0.000001)?'':'<span><i class="chart-key" style="background:'+color+'"></i>'+name+'</span>').join('')}</div>
+  <div class="days-info small muted" aria-live="polite"></div>
+  <div class="small muted">Horas por día. Seleccioná una barra para ver el detalle. — = día parcial, sin datos o con balance inválido.${review?' Días con balance en revisión: '+review+'.':''}</div></div>`;
+  const win=content.querySelector('.days-window'),axis=content.querySelector('.days-axis'),slider=content.querySelector('.days-slider'),info=content.querySelector('.days-info');
+  info.textContent=pumpDetails(rows.at(-1));
+  let size=0;
+  function paint(){
+    const width=win.clientWidth;
+    if(!width||width===size)return;
+    size=width;
+    [axis.innerHTML,win.innerHTML]=pumpPlot(rows,width,!p.full||p.fit,!p.full);
+    const limit=win.scrollWidth-width;
+    slider.hidden=!p.full||p.fit||limit<=0;
+    slider.max=Math.max(0,limit);
+    slider.value=win.scrollLeft=slider.hidden?0:Math.min(limit,p.left??limit);
+  }
+  win.onscroll=()=>{if(!slider.hidden){slider.value=win.scrollLeft;p.left=win.scrollLeft>=slider.max-1?null:Math.max(0,win.scrollLeft);}};
+  slider.oninput=()=>{win.scrollLeft=Number(slider.value);win.onscroll();};
+  win.onfocusin=win.onclick=win.onpointerover=e=>{const g=e.target.closest('[data-i]');if(g)info.textContent=pumpDetails(rows[g.dataset.i]);};
+  paint();
+  if(typeof ResizeObserver!=='undefined'){pumpObserver=new ResizeObserver(paint);pumpObserver.observe(win);}
+}
+function mountPump(){
+  pumpObserver?.disconnect();
+  const root=document.getElementById('pumpBeta');
+  if(!root)return;
+  if(pumpTime)drawPump(root,pumpCache);
+  if(Date.now()-pumpTime<9000||pumpRequest)return;
+  pumpRequest=fetch('./bombeo-frente-2.json?ts='+Date.now(),{cache:'no-store'})
+    .then(r=>r.ok?r.json():null).catch(()=>null).then(data=>{
+      pumpTime=Date.now();pumpRequest=null;
+      const active=document.getElementById('pumpBeta');
+      if(active&&(!pumpCache||JSON.stringify(data)!==JSON.stringify(pumpCache)))drawPump(active,data);
+      pumpCache=data;
+    });
 }

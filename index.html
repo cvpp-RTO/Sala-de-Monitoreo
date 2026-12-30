@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0a1222">
   <meta name="description" content="Visualizador de pozos y KPIs de la Sala de Monitoreo de Completaciones">
   <title>Sala | Estado de pozos</title>
-  <link rel="stylesheet" href="styles.css?v=6.3.12">
+  <link rel="stylesheet" href="styles.css?v=6.3.18">
 <style>
 .pad-plot{container-type:inline-size;font-variant-numeric:tabular-nums}
 .pad-body{--name:140px;--end:44px;font-size:13px;margin:18px 0 8px}
@@ -37,6 +37,13 @@
 .days-window g{cursor:pointer}
 .days-slider{width:100%;height:20px;margin:0 0 6px}
 .days-info{margin-top:5px!important;min-height:1.5em}
+.pump-badge{display:inline-block;margin-left:6px;border:1px solid currentColor;border-radius:12px;padding:2px 8px;color:#f4bd68;background:rgba(229,175,109,.09);font-size:11px;font-weight:600;vertical-align:middle}
+body.light .pump-badge{color:#885413;background:#fff6dc}
+.pump-week{max-width:652px;margin-inline:auto}
+.pump-content .days-info{font-variant-numeric:tabular-nums;margin-bottom:4px!important;color:var(--text)}
+.pump-content .muted:last-child{margin-bottom:0}
+.pump-content .days-info{min-height:3em}
+.pump-content g[data-i]:focus{outline:1px solid var(--accent)}
 </style>
 </head>
 <body>
@@ -51,7 +58,7 @@
       </nav>
       <div class="side-section-label" style="margin-top:28px">FRENTES</div>
       <div id="yardNav" class="yard-nav"></div>
-      <div class="side-bottom"><div class="status-light"><span class="live-dot" id="sideDot"></span><span id="sideStatus">Consultando JSON</span></div><small>En la web: consulta JSON cada 10 s</small><small class="side-version">VERSIÓN 6.3.12 · CONTROL DE SALA</small></div>
+      <div class="side-bottom"><div class="status-light"><span class="live-dot" id="sideDot"></span><span id="sideStatus">Consultando JSON</span></div><small>En la web: consulta JSON cada 10 s</small><small class="side-version">VERSIÓN 6.3.18 · CONTROL DE SALA</small></div>
     </aside>
     <div class="main-column">
       <header class="topbar">
@@ -95,6 +102,6 @@
   <div id="toast" role="status" aria-live="polite" class="toast" hidden></div>
   <input id="jsonFileInput" type="file" accept=".json,application/json" hidden>
   <script src="datos_locales.js" defer></script>
-  <script src="app.js?v=6.3.12" defer></script>
+  <script src="app.js?v=6.3.18" defer></script>
 </body>
 </html>
